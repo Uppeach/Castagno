@@ -1,6 +1,6 @@
 /* castagno: keeps a copy of the page on the device so it opens with no network.
    Online it always asks for the fresh files first, so the score stays the same for everyone. */
-const STORE = 'castagno-v1';
+const STORE = 'castagno-v2';
 const CORE = ['./', 'index.html', 'partitura.js', 'suono.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

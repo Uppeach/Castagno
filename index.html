@@ -150,6 +150,7 @@ const CHARS=[];for(let c=33;c<127;c++)CHARS.push(String.fromCharCode(c));
 const GI=ch=>CHARS.indexOf(ch);
 const STROKE=['-','/','|','\\'].map(GI);
 let FONT='"JetBrains Mono",ui-monospace,monospace';
+const CELL=1.12;   // nearly square cells: rows as close as columns, like a dot-matrix panel
 let DPR,W,H,cwd,chd,cols,rows,n,unit,A,cellScale=1;
 let col,fix,dk,lay,cov,landed,hc,dith,prevG,lut,lutSky,lutWater,img,bimg,glintN=0;
 const WATERY=.605;   // the far shore of the lake
@@ -173,7 +174,7 @@ function measureDensities(){
 }
 function buildAtlas(){
   atlas.width=cwd*CHARS.length;atlas.height=chd;actx.clearRect(0,0,atlas.width,atlas.height);
-  actx.fillStyle='#fff';actx.font=`500 ${Math.round(chd*.9)}px ${FONT}`;actx.textAlign='center';actx.textBaseline='middle';
+  actx.fillStyle='#fff';actx.font=`500 ${Math.round(Math.min(chd*.98,cwd*1.42))}px ${FONT}`;actx.textAlign='center';actx.textBaseline='middle';
   CHARS.forEach((ch,i)=>actx.fillText(ch,i*cwd+cwd/2,chd*.54));
 }
 
@@ -219,7 +220,7 @@ const groundAt=X=>.805+.02*Math.sin(X*2.3+1)-.06*Math.exp(-(((X-Xt)/.30)**2));  
 function layout(){
   DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;A=W/H;
   const base=clamp(Math.min(W,H*1.6)/190,4.5,9)*cellScale;
-  cwd=Math.max(3,Math.round(base*DPR));chd=Math.round(cwd*1.3);
+  cwd=Math.max(3,Math.round(base*DPR));chd=Math.round(cwd*CELL);
   cols=Math.ceil(W*DPR/cwd);rows=Math.ceil(H*DPR/chd);n=cols*rows;unit=H*DPR;
   for(const c of[cv,gcv,mcv]){c.width=cols*cwd;c.height=rows*chd}
   cv.style.width=cols*cwd/DPR+'px';cv.style.height=rows*chd/DPR+'px';

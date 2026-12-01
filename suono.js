@@ -93,11 +93,13 @@ var SUONO = (() => {
       for (let i = Math.floor(sr * 0.03); i < d.length; i++) { const t = i / sr; y += 0.28 * ((R() * 2 - 1) * Math.exp(-t * 0.48) - y); d[i] = y * (0.3 * Math.exp(-t * 0.42) + 0.02) * 3; }
     }
     master = G(0);
-    const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 9500;
+    /* a softer top, as on every release: a gentle shelf from 3 kHz and a low-pass that rounds off the air */
+    const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 6800; tone.Q.value = 0.5;
+    const shelf = ctx.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 3200; shelf.gain.value = -4.5;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -22; comp.ratio.value = 3; comp.knee.value = 12; comp.attack.value = 0.05; comp.release.value = 0.7;
     const lim = ctx.createWaveShaper();
     lim.curve = new Float32Array(4097).map((_, i) => { const y = (i / 2048 - 1) * 1.5, a = Math.abs(y); return Math.sign(y) * (a <= 0.7 ? a : 0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25)); });
-    master.connect(tone); tone.connect(comp); comp.connect(lim); lim.connect(ctx.destination);
+    master.connect(shelf); shelf.connect(tone); tone.connect(comp); comp.connect(lim); lim.connect(ctx.destination);
     const rev = ctx.createConvolver(); rev.buffer = ir; revIn = G(1); const revOut = G(0.85);
     revIn.connect(rev); rev.connect(revOut); revOut.connect(master);
     musicBus = G(LEV.music); musicBus.connect(master); musicWet = G(LEV.music); musicWet.connect(revIn);
