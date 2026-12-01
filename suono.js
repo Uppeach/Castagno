@@ -209,6 +209,49 @@ var SUONO = (() => {
   function heron(t0, pan) { const o = O('sawtooth', 310), e = G(0), bp = F('bandpass', 900, 1.5); o.frequency.setValueAtTime(330, t0); o.frequency.linearRampToValueAtTime(260, t0 + 0.45);
     e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(0.03, t0 + 0.03); e.gain.setTargetAtTime(0, t0 + 0.3, 0.08); o.connect(bp); bp.connect(e); place(e, pan, 0.5, 0.7); o.start(t0); o.stop(t0 + 0.9); }
 
+  /* ── FEASTS AND LIFE */
+  function boom(t0, pan, big) {                   // a firework across the valley: the thump, the air, then the crackle
+    const th = O('sine', 55), tg = G(0); th.frequency.setValueAtTime(70, t0); th.frequency.exponentialRampToValueAtTime(38, t0 + 0.5);
+    tg.gain.setValueAtTime(0, t0); tg.gain.linearRampToValueAtTime(big ? 0.22 : 0.14, t0 + 0.01); tg.gain.setTargetAtTime(0, t0 + 0.02, 0.22); th.connect(tg); place(tg, pan, 0.6, 0.6);
+    th.start(t0); th.stop(t0 + 2);
+    const nz = ctx.createBufferSource(), lp = F('lowpass', 420), ng = G(0); nz.buffer = noise; nz.connect(lp); lp.connect(ng); place(ng, pan, 0.4, 0.9);
+    ng.gain.setValueAtTime(0, t0); ng.gain.linearRampToValueAtTime(big ? 0.12 : 0.08, t0 + 0.02); ng.gain.setTargetAtTime(0, t0 + 0.05, 0.35); nz.start(t0, Math.random() * 4); nz.stop(t0 + 3);
+    for (let i = 0, k = big ? 26 : 14; i < k; i++) { const tc = t0 + 0.4 + Math.random() * 1.4, c = ctx.createBufferSource(), hp = F('highpass', 2500), cg = G(0);
+      c.buffer = noise; c.connect(hp); hp.connect(cg); cg.gain.setValueAtTime(0, tc); cg.gain.linearRampToValueAtTime(0.025, tc + 0.002); cg.gain.setTargetAtTime(0, tc + 0.004, 0.012);
+      place(cg, pan + (Math.random() - 0.5) * 0.4, 0.5, 0.5); c.start(tc, Math.random() * 5); c.stop(tc + 0.1); }
+  }
+  function plop(t0, pan, lvl) {                    // something dropping into still water
+    const o = O('sine', 700), e = G(0); o.frequency.setValueAtTime(900, t0); o.frequency.exponentialRampToValueAtTime(260, t0 + 0.09);
+    e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(lvl, t0 + 0.005); e.gain.setTargetAtTime(0, t0 + 0.03, 0.04); o.connect(e); place(e, pan, 0.7, 0.4); o.start(t0); o.stop(t0 + 0.4);
+    const nz = ctx.createBufferSource(), bp = F('bandpass', 1800, 1.2), ng = G(0); nz.buffer = noise; nz.connect(bp); bp.connect(ng); place(ng, pan, 0.6, 0.3);
+    ng.gain.setValueAtTime(0, t0); ng.gain.linearRampToValueAtTime(lvl * 0.4, t0 + 0.004); ng.gain.setTargetAtTime(0, t0 + 0.01, 0.05); nz.start(t0, Math.random() * 4); nz.stop(t0 + 0.4);
+  }
+  function rustle(t0, pan) { const nz = ctx.createBufferSource(), hp = F('highpass', 1800), lp = F('lowpass', 6000), g = G(0); nz.buffer = noise; nz.connect(hp); hp.connect(lp); lp.connect(g); place(g, pan, 0.8, 0.3);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.05, t0 + 0.08); for (let i = 1; i < 6; i++) g.gain.linearRampToValueAtTime(0.02 + 0.03 * Math.random(), t0 + 0.08 + i * 0.12); g.gain.linearRampToValueAtTime(0, t0 + 1.4);
+    nz.start(t0, Math.random() * 4); nz.stop(t0 + 1.5); }
+  function crane(t0, pan) {                        // the cranes' bugle, far up: krooh
+    const o = O('sawtooth', 560), v = O('sine', 18), vg = G(25), bp = F('bandpass', 1100, 2), e = G(0);
+    v.connect(vg); vg.connect(o.frequency); o.frequency.setValueAtTime(560, t0); o.frequency.linearRampToValueAtTime(500, t0 + 0.5);
+    e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(0.016, t0 + 0.05); e.gain.setTargetAtTime(0, t0 + 0.35, 0.08); o.connect(bp); bp.connect(e); place(e, pan, 0.3, 0.9);
+    [o, v].forEach(x => { x.start(t0); x.stop(t0 + 1); });
+  }
+  function peal(t0, base, n, gap) { const tune = [12, 7, 9, 4, 0]; for (let i = 0; i < n; i++) bell(t0 + i * gap, base + tune[i % 5], (i % 2 ? 0.5 : 0.3), 0.05); }   // festive peal, on the pentatonic
+  let pealDay = '';
+  function feastsAndLife(sc, now) {
+    const q = window.__suoni || [], key = S.chapter(Math.floor(now / CH));
+    while (q.length) { const e = q.shift(), t = ctx.currentTime + 0.03;
+      if (e.k === 'boom') boom(t + e.delay, e.pan, e.big);
+      else if (e.k === 'sasso') { plop(t, e.pan, 0.06); piano(t + 0.05, mtof(key.pent(9 + Math.floor(e.x01 * 9.99))), 0.9, e.pan, 8); }   // the lake plays the pentatonic, low on the left, high on the right
+      else if (e.k === 'fruscio') rustle(t, e.pan); }
+    const ev = sc.ev || {}, cal = sc.cal || {};
+    if (ev.pesce && !fired.has('pe' + ev.pesce.id)) { fired.add('pe' + ev.pesce.id); plop(ctx.currentTime + 0.05, ev.pesce.pan, 0.035); }
+    if (ev.gru) { const k = 'gr' + ev.gru.id + '_' + Math.floor(now / 9); if (!fired.has(k)) { fired.add(k); for (let i = 0; i < 3; i++) crane(ctx.currentTime + 0.2 + i * (0.6 + Math.random() * 0.5), ev.gru.pan + (Math.random() - 0.5) * 0.3); } }
+    if (ev.rondini && Math.random() < 0.05) bird(ctx.currentTime + 0.05, 2, Math.random() * 1.6 - 0.8, 0.02);
+    const base = 60 + key.sig;
+    if (cal.rocco && ((sc.hr >= 12 && sc.hr < 12.02) || (sc.hr >= 19 && sc.hr < 19.02)) && pealDay !== sc.day + Math.floor(sc.hr)) { pealDay = sc.day + Math.floor(sc.hr); peal(ctx.currentTime + 0.3, base, 40, 0.75); }
+    if (cal.ny !== null && cal.ny !== undefined && cal.ny >= 0 && cal.ny < 3 && pealDay !== 'ny' + sc.day) { pealDay = 'ny' + sc.day; peal(ctx.currentTime + 0.2, base, 30, 0.7); }
+  }
+
   /* ── SCHEDULER: every quarter second, look three seconds ahead */
   const fired = new Set();
   let bellDay = '', eveDay = '';
@@ -257,7 +300,8 @@ var SUONO = (() => {
     if (ev.meteora && !fired.has('me' + ev.meteora.id)) { fired.add('me' + ev.meteora.id); glass(ctx.currentTime + 0.05, mtof(key.pent(16 + Math.floor(H(ev.meteora.id, 9) * 4))), 0.8, ev.meteora.pan); }
     if (ev.arcobaleno && !fired.has('ar' + ev.arcobaleno.id)) { fired.add('ar' + ev.arcobaleno.id);
       S.chordAt(Math.floor(now / CH), now).notes.slice(1).forEach((m, i) => canna(ctx.currentTime + 0.5 + i * 2, mtof(m + 12), 1, [-0.5, 0, 0.5][i], 6, 10, 9, 0.04)); }
-    if (fired.size > 200) fired.clear();
+    feastsAndLife(sc, now);
+    if (fired.size > 300) fired.clear();
   }
   function ring(t0, base, n) {
     const tune = [0, 7, 12, 7];   // tonic and fifth: both live in every pentatonic of the score

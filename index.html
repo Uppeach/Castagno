@@ -31,7 +31,8 @@ canvas{position:fixed;left:0;top:0;display:block}
 #snd[aria-pressed=true]{background:rgba(241,210,164,.14)}
 #snd:focus-visible{outline:2px solid #ffb35c}
 #snd.off{opacity:0;pointer-events:none}
-#hud .t{opacity:.95}#hud .s{opacity:.8;white-space:pre}
+#hud .t{opacity:.95}#hud .s{opacity:.8;white-space:pre-wrap}
+@media(max-width:600px){#hud{max-width:calc(100vw - 150px)}}
 #hud.off{opacity:0;pointer-events:none}
 #panel{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:84px;width:min(360px,calc(100vw - 28px));
   background:rgba(12,9,6,.88);border:1px solid rgba(241,210,164,.25);border-radius:10px;padding:14px;
@@ -307,8 +308,13 @@ function scene(dt){
   const amb=add3(mul3([.50,.58,.72],.42*dayI),mul3([.22,.32,.66],(.52+moonI*.35)*(1-dayI*.6)));
   const lit=k=>add3(mul3(sunC,k),amb);
   const L1=lit(.95),L0=amb;
-  const sunX=A/2+((sun.az-180)/70)*(A/2),hz=.53,sunY=hz-(sun.alt/38)*(hz-.06);
-  const moonX=A/2+((moon.az-180)/70)*(A/2),moonY=hz-(moon.alt/38)*(hz-.06);
+  const hz=.53,altY=a=>a>=0?hz-Math.pow(Math.min(a,90)/90,.7)*(hz-.04):hz-(a/38)*(hz-.06);   // altitude squeezed so a high moon stays in the sky
+  const sunX=A/2+((sun.az-180)/70)*(A/2),sunY=altY(sun.alt);
+  const moonX=A/2+((moon.az-180)/70)*(A/2),moonY=altY(moon.alt);
+  // a full moon low over the lake turns gold and lays a long road on the water
+  const fullLow=moon.illum>.93&&moon.alt>-1&&moon.alt<30&&dayI<.6?(1-smooth((moon.alt-4)/24))*smooth((moon.illum-.93)/.04):0;
+  MOONC=mix3([.9,.92,1],[1.2,.86,.52],fullLow);MPATH=moon.alt>-.5?moon.illum*(1-dayI)*(.35+.65*fullLow+.4*smooth(moon.alt/12)):0;
+  CAL=calendar(tl,sun);
   const sunSide=sunX>Xt?1:-1,starV=1-smooth((sun.alt+14)/8);
   // season colours for this frame
   const grass=stops(GRASS,p),wood1=stops(WOOD1,p),wood2=stops(WOOD2,p),litA=litterAmt(p);
@@ -331,11 +337,11 @@ function scene(dt){
         if(starV>0&&hash2(i,j)<.011){const hh=hash2(j,i),tw=.55+.45*Math.sin(t*(1+hh*3)+hh*60);const s=starV*(.35+.65*hh)*tw;r+=s*.85;g+=s*.9;b+=s;
           if(s>.25)fix[k]=GI(hh>.8?'*':hh>.55?'+':'.')}
         // moon
-        const dm=Math.hypot(X-moonX,Y-moonY),mr=.026;
+        const dm=Math.hypot(X-moonX,Y-moonY),mr=.026*(1+.3*fullLow);
         if(moon.alt>-2){const halo=Math.exp(-dm*14)*.22*moon.illum*(1-dayI*.7);r+=halo*.8;g+=halo*.85;b+=halo;
           if(dm<mr){const u=(X-moonX)/mr,v=(Y-moonY)/mr,edge=Math.sqrt(Math.max(0,1-v*v)),kk=Math.cos(moon.phase*TAU);
             const litM=moon.phase<.5?u>kk*edge:u<-kk*edge;const s=litM?1.15:.06;
-            r=mix(r,.92*s+.02,.95);g=mix(g,.93*s+.02,.95);b=mix(b,.98*s+.03,.95)}}
+            r=mix(r,MOONC[0]*s+.02,.95);g=mix(g,MOONC[1]*s+.02,.95);b=mix(b,MOONC[2]*s+.03,.95)}}
         // sun disc
         if(ds<.03&&sun.alt>-1.5){const s=1.6;r=s;g=s*.88;b=s*.66}
         // clouds
@@ -396,6 +402,8 @@ function scene(dt){
   skyEvents(tl,p,sun,wx,t,w,wd,L1,sunC,sunX,ch,cw);
   villages(t,tl,wx,L1,sun.alt,hz2,sunC,ch,cw);
   smoke(t,p,w,wd,wx,L1,ch);
+  fireworks(tl,t,dt,L1,ch,cw);
+  cranes(tl,p,sun,wx,ch,cw);
   // lit windows of the farmhouses on the hills
   if(sun.alt<-1)for(const wn of WIN){const X=A*wn[0],i=Math.floor(X/cw);if(i<0||i>=cols)continue;
     const hr=wx.hr,on=(hr>16.5+hash2(dayIdx(tl),wn[2])*1.5&&hr<22+hash2(dayIdx(tl),wn[2]+9)*2.5)||(hr>5.5&&hr<7.3&&hash2(dayIdx(tl),wn[2]+4)<.6);
@@ -406,19 +414,21 @@ function scene(dt){
   reeds(t,w,wd,p,L1,ch);
   sail(tl,sun,wx,w,L1,ch,cw);
   heron(tl,sun,wx,L1,ch,cw);
+  lakeLife(tl,t,p,sun,wx,w,L1,ch,cw);
   jetty(t,w,wd,wx,L1,sun.alt,ch,cw);
+  fox(tl,sun,L1,ch,cw);
   // ── the chestnut
   drawTree(p,t,w,wd,L1,L0,sunC,sunSide,wx,ch,cw);
   // ── particles
   stepParticles(dt,p,t,w,wd,gust,wx,L1,ch,cw,sun.alt);
   leafShare=crownAmt(p);EXPO=1+1.5*(1-dayI);
-  window.__scena={p,alt:sun.alt,hr:wx.hr,w,gust,wd,rainI:wx.rainI,cover:wx.cover,leaf:leafShare,day:String(dayIdx(tl)),ev:EV};
+  window.__scena={p,alt:sun.alt,hr:wx.hr,w,gust,wd,rainI:wx.rainI,cover:wx.cover,leaf:leafShare,day:String(dayIdx(tl)),ev:EV,cal:CAL};
   return{p,ts,tl,clock,wx,sun,moon}
 }
 // hill towns: plaster houses, tiled roofs, a bell tower; lights at dusk
 const VILL=[[.07,7,0],[.25,9,1],[.95,6,1],[.16,6,0],[.33,7,1],[.88,7,0],[.04,5,1]];   // candidates, in order of preference
 // ───────────────────────── rare events, read from the clock: the same for everyone who is looking
-let EV={},smokeOn=false;
+let EV={},smokeOn=false,MOONC=[.9,.92,1],MPATH=0,CAL={};
 const RB=[[.88,.22,.2],[.96,.55,.16],[.96,.9,.3],[.36,.8,.32],[.26,.56,.95],[.34,.3,.82],[.56,.3,.74]];
 function skyEvents(tl,p,sun,wx,t,w,wd,L1,sunC,sunX,ch,cw){
   EV={};const sec=tl/1000,di=dayIdx(tl);
@@ -480,6 +490,95 @@ function smoke(t,p,w,wd,wx,L1,ch){
   for(const[ci,cj]of chimneys)for(let q=1;q<=9;q++){const j=cj-q,i=Math.round(ci+wd*w*q*q*.12+Math.sin(t*.7+q*.8+ci)*.6);if(i<0||i>=cols||j<0)continue;
     const k=j*cols+i,o=k*3,a=.55*(1-q/10),g=.62+.3*L1[1];col[o]=mix(col[o],g*.95,a);col[o+1]=mix(col[o+1],g*.95,a);col[o+2]=mix(col[o+2],g,a);fix[k]=GI(q<3?(q%2?'(':')'):q<6?'~':'.')}
   EV.fumo={}}
+// ───────────────────────── the calendar that is celebrated
+// New Year's Eve fireworks from every town; Christmas lights from the Immaculate Conception to Epiphany;
+// San Rocco on 16 August: the bell-tower town lights its arches, rings at noon and evening, and fires at 23:30
+function calendar(tl,sun){
+  const d=new Date(tl),y=d.getFullYear(),m=d.getMonth(),dd=d.getDate(),night=sun.alt<-2;
+  const mid=new Date(m===11?y+1:y,0,1).getTime(),ny=(tl-mid)/1000;
+  const rocco=m===7&&dd===16,fest=new Date(y,7,16,23,30).getTime(),fs=(tl-fest)/1000;
+  return{ny:ny>-60&&ny<1500?ny:null,lumi:night&&((m===11&&dd>=8)||(m===0&&dd<=6)),rocco,roccoNight:rocco&&night,fs:fs>-30&&fs<540?fs:null}
+}
+let sparks=[];const fwDone=new Set();
+const FW=[[1.6,.35,.3],[1.6,1.2,.45],[.5,1.4,.55],[1.5,1.5,1.4],[.95,.5,1.5],[.45,.8,1.6],[1.6,.75,.25]];
+function fireworks(tl,t,dt,L1,ch,cw){
+  const sec=tl/1000;let rate=0,town=null;
+  if(CAL.ny!==null){const s=CAL.ny;rate=s<0?.12:s<240?1.3:1.3*Math.exp(-(s-240)/320)}
+  else if(CAL.fs!==null&&CAL.fs>=0){const s=CAL.fs;rate=s<420?.8:2.6;const bv=villList.find(v=>v[2])||villList[0];if(bv)town=bv[0]+.03}
+  if(rate>0){
+    for(let b=Math.floor((sec-4)*2);b<=Math.floor(sec*2);b++){
+      if(hash2(b,122)>=rate*.5)continue;
+      const t0=b/2+hash2(b,121)*.5,u=(sec-t0)/1.15;if(u<0)continue;
+      const X=town!==null?town+(hash2(b,123)-.5)*.08:hash2(b,123)*A,i=Math.floor(X/cw);if(i<0||i>=cols)continue;
+      const base=farY[i],apex=base-(.14+hash2(b,124)*.2),c=FW[Math.floor(hash2(b,125)*FW.length)];
+      if(u<1){const e=1-(1-u)**2,Y=base-(base-apex)*e;for(let q=0;q<3;q++){const j=Math.floor((Y+q*ch)/ch);if(j<0||j>=rows)continue;const k=j*cols+i,o=k*3,br=(1-q/3)*1.3;
+          col[o]=Math.max(col[o],1.4*br);col[o+1]=Math.max(col[o+1],1.05*br);col[o+2]=Math.max(col[o+2],.5*br);fix[k]=GI(q?'|':'.')}}
+      else if(!fwDone.has(b)){fwDone.add(b);if(fwDone.size>800)fwDone.clear();
+        if(u<1.4&&sparks.length<1600){const n=60+Math.floor(hash2(b,126)*60),sp=.15+hash2(b,127)*.12;
+          for(let q=0;q<n;q++){const a=q/n*TAU+Math.random()*.2,v=sp*(.6+.4*Math.random());sparks.push({x:X,y:apex,vx:Math.cos(a)*v,vy:Math.sin(a)*v*.9,life:1.6+Math.random()*1.1,l0:2.7,c})}
+          (window.__suoni=window.__suoni||[]).push({k:'boom',pan:X/A*2-1,delay:1.3+hash2(b,128)*1.6,big:n>60})}}}}
+  // the sparks: drag, gravity, cooling from colour to ember; drawn before the lake, so the water repeats them
+  for(let q=sparks.length-1;q>=0;q--){const P=sparks[q];P.vx*=1-dt*1.1;P.vy=P.vy*(1-dt*1.1)+.035*dt;P.x+=P.vx*dt;P.y+=P.vy*dt;P.life-=dt;
+    if(P.life<=0){sparks.splice(q,1);continue}
+    const i=Math.floor(P.x/cw),j=Math.floor(P.y/ch);if(i<0||i>=cols||j<0||j>=rows)continue;const k=j*cols+i,o=k*3,f=P.life/P.l0,cool=1-f;
+    const c=mix3(P.c,[1.4,.7,.25],cool*cool*.6),br=.8+1.1*f;col[o]=Math.max(col[o],c[0]*br);col[o+1]=Math.max(col[o+1],c[1]*br);col[o+2]=Math.max(col[o+2],c[2]*br);dk[k]=1;fix[k]=GI(f>.65?'*':f>.35?'+':'.')}
+  if(rate>0||sparks.length)EV.fuochi={}}
+// cranes on migration, a long V high over the hills, in October-November and March
+function cranes(tl,p,sun,wx,ch,cw){
+  const mig=(p>=2.2&&p<2.75)||p>=3.85||p<.12;if(!mig||sun.alt<2||wx.rainI>.3)return;
+  const sec=tl/1000,sl=Math.floor(sec/2400);if(hash2(sl,151)>=.4)return;
+  const t0=sl*2400+hash2(sl,152)*2200,u=(sec-t0)/80;if(u<0||u>=1)return;
+  const dir=hash2(sl,153)<.5?1:-1,X=dir>0?-.1+u*(A+.25):A+.1-u*(A+.25),Y=.12+hash2(sl,154)*.1+.01*Math.sin(u*5),gc=[.1,.1,.13];
+  for(let b=0;b<13;b++){const arm=b===0?0:Math.ceil(b/2),side=b%2?1:-1,bx=X-dir*arm*.026,by=Y+side*arm*.016,i=Math.floor(bx/cw),j=Math.floor(by/ch);
+    if(i<0||i>=cols||j<0||j>=rows||by>=farY[i])continue;const k=j*cols+i,o=k*3;col[o]=gc[0];col[o+1]=gc[1];col[o+2]=gc[2]*1.1;fix[k]=GI(Math.sin(sec*3+b*.7)>0?'v':'^')}
+  EV.gru={id:sl,pan:X/A*2-1}}
+// on the water: a fish jumping, the fisherman's dawn, swallows in summer, and the stones you throw
+let ripples=[];
+function ring(X,Y,a,life,str,L1,ch,cw){
+  const r=.004+a*.04,ry=r*.34,f=str*(1-a/life)**.7;if(f<=0)return;
+  for(let q=0;q<40;q++){const th=q/40*TAU,x=X+Math.cos(th)*r,y=Y+Math.sin(th)*ry,i=Math.floor(x/cw),j=Math.floor(y/ch);if(i<0||i>=cols||j<0||j>=rows)continue;
+    const k=j*cols+i;if(lay[k]!==2)continue;const o=k*3;col[o]=mix(col[o],1.1*L1[0]+.16,f);col[o+1]=mix(col[o+1],1.12*L1[1]+.16,f);col[o+2]=mix(col[o+2],1.15*L1[2]+.18,f);fix[k]=GI(Math.abs(Math.sin(th))>.7?'-':'~')}}
+function lakeLife(tl,t,p,sun,wx,w,L1,ch,cw){
+  const sec=tl/1000,di=dayIdx(tl);
+  const put=(i,j,c,g,glow)=>{if(i<0||i>=cols||j<0||j>=rows)return;const k=j*cols+i,o=k*3;col[o]=c[0]*(glow?1:L1[0]);col[o+1]=c[1]*(glow?1:L1[1]);col[o+2]=c[2]*(glow?1:L1[2]);fix[k]=GI(g);lay[k]=0;dk[k]=1};
+  // a fish, every so often, when the water is not cold
+  if(p>.25&&p<2.75&&wx.cover<.2){for(const b of[Math.floor(sec/23)-1,Math.floor(sec/23)]){if(hash2(b,131)>=.33)continue;const a=sec-(b*23+hash2(b,132)*19);if(a<0||a>3)continue;
+    const X=.05+hash2(b,133)*(A-.1),i=Math.floor(X/cw);if(i<0||i>=cols)continue;const Y=shoreY[i]+.03+hash2(b,134)*Math.max(.01,gndY[i]-shoreY[i]-.07),j=Math.floor(Y/ch);
+    if(j<0||j>=rows||lay[j*cols+i]!==2)continue;ring(X,Y,a,3,.7,L1,ch,cw);
+    if(a<.45){put(i,j-1-(a<.22?1:0),[.85,.88,.92],a<.22?')':'(');}EV.pesce={id:b,pan:X/A*2-1}}}
+  // the fisherman rows out at first light and comes back mid-morning
+  if(hash2(di,141)<.55&&wx.rainI<.2&&wx.cover<.5&&wx.hr<12){
+    const out=smooth((sun.alt+2)/8),back=smooth((wx.hr-10)/.8),pos=out*(1-back);
+    if(pos>.02){const TX=Xt>A/2?A*(.28+.14*hash2(di,142)):A*(.6+.14*hash2(di,142)),sx=JX+.1,sy=groundAt(JX)-.04;
+      const X=mix(sx,TX,pos),i0=Math.floor(X/cw);if(i0>=2&&i0<cols-3){const Y=mix(sy,shoreY[i0]+.05,pos),j=Math.floor(Y/ch),rowing=(out<.98&&out>.02)||(back>.02&&back<.98);
+        const hull=[.42,.3,.2],man=[.16,.15,.17];
+        put(i0-2,j,hull,'\\');put(i0-1,j,hull,'_');put(i0,j,hull,'_');put(i0+1,j,hull,'_');put(i0+2,j,hull,'/');put(i0,j-1,man,'o');
+        if(rowing){const st=Math.sin(sec*2.2)>0;put(i0-3,j,hull,st?'/':'-');put(i0+3,j,hull,st?'\\':'-')}
+        else{put(i0+1,j-1,man,'/');put(i0+2,j-2,man,'/')}                       // the rod out, waiting
+        if(sun.alt<4){put(i0-1,j-1,[1.5,1,.45],'*',true)}                          // a lamp, until it is light
+        const rk=(j+1)*cols+i0;if(j+1<rows&&lay[rk]===2){fix[rk]=GI('~')}
+        EV.pescatore={}}}}
+  // swallows from April to September, skimming the water
+  if(p>.25&&p<1.9&&sun.alt>1&&wx.rainI<.2){const cx=Xt>A/2?A*.3:A*.7;
+    for(let b=0;b<6;b++){const X=cx+.28*Math.sin(t*.9*(1+b*.13)+b*1.7)*Math.min(1,A),i=Math.floor(X/cw);if(i<0||i>=cols)continue;
+      const Y=shoreY[i]-.012+.035*Math.sin(t*1.6+b*2.1)**2,j=Math.floor(Y/ch);if(j<0||j>=rows)continue;
+      const k=j*cols+i,o=k*3;col[o]=.12;col[o+1]=.13;col[o+2]=.2;fix[k]=GI(Math.sin(t*9+b)>0?'v':'w');dk[k]=1}
+    EV.rondini={}}
+  // stones thrown by your touch
+  for(let q=ripples.length-1;q>=0;q--){const R0=ripples[q],a=tReal-R0.t;if(a>4){ripples.splice(q,1);continue}
+    ring(R0.x,R0.y,a,4,.85,L1,ch,cw);ring(R0.x,R0.y,Math.max(0,a-.5),3.5,.5,L1,ch,cw);
+    if(a<.3){const i=Math.floor(R0.x/cw),j=Math.floor(R0.y/ch);put(i,j-1,[1,1,1],a<.15?'|':'.',true)}}
+}
+// a fox crossing the near meadow at night
+function fox(tl,sun,L1,ch,cw){
+  if(sun.alt>-6)return;const sec=tl/1000,sl=Math.floor(sec/1800);if(hash2(sl,161)>=.3)return;
+  const t0=sl*1800+hash2(sl,162)*1700,u=(sec-t0)/26;if(u<0||u>=1)return;
+  const dir=hash2(sl,163)<.5?1:-1,span=Xt>A/2?[.04,A*.42]:[A*.58,A-.04],X=dir>0?mix(span[0],span[1],u):mix(span[1],span[0],u),i=Math.floor(X/cw);
+  if(i<2||i>=cols-2)return;const j=Math.floor((gndY[i]+.035)/ch),c=[.78,.38,.16],stp=Math.sin(sec*7)>0;
+  [[-2*dir,'~'],[-dir,stp?'m':'n'],[0,stp?'n':'m'],[dir,dir>0?'>':'<']].forEach(([d,g])=>{const ii=i+d;if(ii<0||ii>=cols||j<0||j>=rows)return;const k=j*cols+ii,o=k*3;
+    col[o]=c[0]*L1[0]*1.6;col[o+1]=c[1]*L1[1]*1.6;col[o+2]=c[2]*L1[2]*1.6;fix[k]=GI(g);dk[k]=1});
+  const ek=(j)*cols+i+dir;if(ek>=0&&ek<n&&MPATH>.1){col[ek*3]+=.4;col[ek*3+1]+=.4;col[ek*3+2]+=.3}
+  EV.volpe={}}
 let chimneys=[];
 function villages(t,tl,wx,L1,sunAlt,hz2,sunC,ch,cw){
   chimneys=[];
@@ -496,18 +595,22 @@ function villages(t,tl,wx,L1,sunAlt,hz2,sunC,ch,cw){
       put(i,jb,q%3===2?shade:wall,GI(hh<.4?'H':hh<.7?'n':'m'));
       if(hh>.25)put(i,jb-1,roof,GI(hh>.8?'A':'^'));
       if(night&&hash2(i,di)<.4){const k=jb*cols+i;col[k*3]=1.25;col[k*3+1]=.78;col[k*3+2]=.34;fix[k]=GI(hh<.5?'o':'#')}
+      if(CAL.lumi&&hh>.25&&q%2===0&&jb-1>=0){const k=(jb-1)*cols+i,c=[[1.5,1.2,.6],[1.5,.4,.32],[.45,1.35,.5]][(q>>1)%3],tw=.75+.25*Math.sin(t*.9+q*1.3);   // Christmas lights along the roofs
+        col[k*3]=c[0]*tw;col[k*3+1]=c[1]*tw;col[k*3+2]=c[2]*tw;fix[k]=GI('*')}
       // a second tier of houses climbing the hill
       if(q>wv*.2&&q<wv*.75){const h2=hash2(i,73);put(i,jb-2,q%2?wall:shade,GI(h2<.5?'n':'H'));if(h2>.2)put(i,jb-3,roof,GI('^'));
         if(night&&hash2(i,di+5)<.35){const k=(jb-2)*cols+i;if(jb-2>=0){col[k*3]=1.15;col[k*3+1]=.72;col[k*3+2]=.3;fix[k]=GI('o')}}}}
     chimneys.push([c0+1+Math.floor(hash2(c0,5)*(wv-2)),jb-(wv>5?3:1)]);
-    if(bell){const bi=c0+Math.floor(wv*.62);for(let q=1;q<=5;q++)put(bi,jb-q,q===5?roof:wall,GI(q===5?'A':q===4?'n':'|'))}
+    if(bell){const bi=c0+Math.floor(wv*.62);for(let q=1;q<=5;q++)put(bi,jb-q,q===5?roof:wall,GI(q===5?'A':q===4?'n':'|'))
+      if(CAL.rocco){for(let q=0;q<wv;q++){const i=c0+q,j=jb-4-Math.round(2.2*Math.sin(Math.PI*(q+.5)/wv));if(j<0)continue;const k=j*cols+i;   // the luminarie arches of the feast
+        if(night){const tw=.8+.2*Math.sin(t*1.3+q);col[k*3]=1.6*tw;col[k*3+1]=1.2*tw;col[k*3+2]=.5*tw;fix[k]=GI('*')}else{put(i,j,[.6,.58,.55],GI('.'))}}}}
   }
 }
 const REED=[[0,[.42,.52,.22]],[1.2,[.40,.54,.20]],[2,[.62,.56,.28]],[2.6,[.76,.62,.32]],[3.3,[.56,.46,.30]],[4,[.42,.52,.22]]];
 function lake(t,w,wd,wx,L1,sunC,sunX,sunI,moonX,moon,moonI,mist,hor,ch){
   let wRow=rows;for(let i=0;i<cols;i++){sRow[i]=Math.ceil(shoreY[i]/ch-.5);pRow[i]=pBot[i]>0?Math.ceil(pBot[i]/ch-.5):-1;wRow=Math.min(wRow,sRow[i])}
   const deep=[.06,.16,.20],fr=Math.floor(t*7),rainI=wx.rainI;let gl=0;
-  const mC=[.9,.92,1],mGlow=moonI*(moon.alt>0?1:0),fc=add3(mul3(L1,.75),mul3(hor,.25));
+  const mC=MOONC,mGlow=MPATH,fc=add3(mul3(L1,.75),mul3(hor,.25));
   for(let j=wRow;j<rows;j++){
     const Y=(j+.5)*ch,depth=clamp((Y-WATERY)/.2),amp=(.4+3.2*w+2*rainI)*(.25+depth*1.2);
     const rowOff=(vnoise(j*.55,t*.55)-.5)*2*amp,Rf=mix(.82,.5,depth);
@@ -523,7 +626,7 @@ function lake(t,w,wd,wx,L1,sunC,sunX,sunI,moonX,moon,moonI,mist,hor,ch){
       const pw=.025+.22*depth;
       if(sunI>.05){const dx=Math.abs(X-sunX);if(dx<pw&&hash2(i*13+fr,j*7+1)<.2*(1-dx/pw)*sunI*clamp(1-wx.cloud*1.1)){
         const s=1.3+hash2(i,j+fr);r=sunC[0]*s+.3;g=sunC[1]*s+.25;b=sunC[2]*s+.15;fix[k]=GI(hash2(j,i+fr)<.3?'*':hash2(j,i+fr)<.6?'+':'-');gl++}}
-      if(mGlow>.05){const dx=Math.abs(X-moonX);if(dx<pw*.8&&hash2(i*11+fr,j*5+3)<.22*(1-dx/(pw*.8))*mGlow){
+      if(mGlow>.05){const dx=Math.abs(X-moonX);if(dx<pw*(.8+.5*(mC[2]<.8?1:0))&&hash2(i*11+fr,j*5+3)<.22*(1-dx/(pw*.8))*mGlow){
         const s=.9+.6*hash2(i,j+fr);r=mC[0]*s;g=mC[1]*s;b=mC[2]*s;fix[k]=GI(hash2(j,i+fr)<.4?'+':'-');gl++}}
       if(rainI>0&&hash2(i+fr*31,j*3)<.007*rainI){fix[k]=GI(hash2(i,j+fr)<.5?'o':'.');r+=.22*L1[0]+.08;g+=.26*L1[1]+.08;b+=.3*L1[2]+.1}
       if(Y+ch>=gndY[i]&&w>.22){const f=(.25+.5*w)*(.6+.4*Math.sin(t*2.1+i*.7));fix[k]=GI('~');r=mix(r,.85*L1[0]+.05,f);g=mix(g,.9*L1[1]+.05,f);b=mix(b,.95*L1[2]+.06,f)}
@@ -698,7 +801,7 @@ function updHud(s){
   const fly=particles.reduce((a,q)=>a+(q.k==='leaf'),0);
   const bits=[LOCK?LOCK+' (fissa)':seasonName(s.p),when,'chioma '+Math.round(leafShare*100)+'%','in volo '+fly,'vento '+(windNow*8).toFixed(1)+' m/s'];
   if(glintN>0)bits.push('luccichii '+glintN);
-  const evn=[EV.storni&&'storni',EV.meteora&&'stella cadente',EV.arcobaleno&&'arcobaleno',EV.airone&&'airone',EV.vela&&'una vela',EV.fumo&&'fumo dai camini'].filter(Boolean);bits.push(...evn);
+  const evn=[EV.storni&&'storni',EV.meteora&&'stella cadente',EV.arcobaleno&&'arcobaleno',EV.airone&&'airone',EV.vela&&'una vela',EV.fumo&&'fumo dai camini',EV.fuochi&&(CAL.ny!==null?'fuochi di capodanno':'fuochi di san rocco'),CAL.lumi&&'luminarie',CAL.rocco&&'festa di san rocco',MPATH>.6&&MOONC[2]<.8&&'luna piena sul lago',EV.pesce&&'un pesce',EV.pescatore&&'il pescatore',EV.gru&&'gru',EV.rondini&&'rondini',EV.volpe&&'una volpe'].filter(Boolean);bits.push(...evn);
   if(s.wx.rainI>0)bits.push('pioggia');else if(s.wx.snowing)bits.push('neve');else if(s.sun.alt<-6&&s.moon.alt>0)bits.push('luna '+Math.round(s.moon.illum*100)+'%');
   st.textContent=innerWidth<560?[bits.slice(0,2),[bits[2],bits[4]],[bits[3],...bits.slice(5)]].map(l=>l.join(' · ')).join('\n'):bits.join('   ');
   if(sim.mode!=='real'&&document.activeElement!==dtIn)dtIn.value=localInput(s.tl);
@@ -713,7 +816,14 @@ document.getElementById('seasonsel').addEventListener('click',e=>{const b=e.targ
 document.getElementById('now').addEventListener('click',()=>setTime(Date.now(),'real'));
 dtIn.addEventListener('change',()=>{const v=Date.parse(dtIn.value);if(!isNaN(v))setTime(v,sim.mode)});
 document.getElementById('hide').addEventListener('click',()=>{hud.classList.add('off');snd.classList.add('off');togglePanel(false)});
-cv.addEventListener('click',()=>{if(hud.classList.contains('off')){hud.classList.remove('off');snd.classList.remove('off')}else if(!panel.hidden)togglePanel(false)});
+cv.addEventListener('click',e=>{
+  const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)*DPR,py=(e.clientY-r.top)*DPR,i=Math.floor(px/cwd),j=Math.floor(py/chd),k=j*cols+i;
+  const X=(i+.5)*cwd/unit,Y=(j+.5)*chd/unit,q=window.__suoni=window.__suoni||[];
+  if(panel.hidden&&k>=0&&k<n&&lay[k]===2){ripples.push({x:X,y:Y,t:tReal});q.push({k:'sasso',x01:clamp(X/A),pan:X/A*2-1});return}   // a stone in the lake, tuned to where it lands
+  if(panel.hidden&&k>=0&&k<n&&cov[k]>0&&leafShare>.02){shake(X,Y);q.push({k:'fruscio',pan:X/A*2-1});return}                       // a shake of the crown
+  if(hud.classList.contains('off')){hud.classList.remove('off');snd.classList.remove('off')}else if(!panel.hidden)togglePanel(false)});
+function shake(X,Y){const live=tree.clus.filter(c=>leafShare>c.thr);for(let m=0;m<10&&live.length;m++){const c=live[Math.floor(Math.random()*live.length)],ft=2.3+c.thr*.8,p=lastState?lastState.p:2.5,cph=p<2?.0:clamp((p-1.95)/(ft-1.95)+c.cj);
+  const x=X+(Math.random()-.5)*.12,y=Y+(Math.random()-.5)*.06;particles.push({k:'leaf',x,y,ph:Math.random()*TAU,sp:Math.random()*4,c:stops(LEAF,cph),land:Math.random()<.4?groundAt(x)-.005-Math.random()*.07:groundAt(x)+.01+Math.random()*.17,vy:.03+Math.random()*.02})}}
 const snd=document.getElementById('snd');
 function sndUi(){const o=SUONO.isOn();snd.setAttribute('aria-pressed',o);snd.textContent=o?'♪ in onda':'♪ ascolta'}
 snd.addEventListener('click',async()=>{try{await SUONO.toggle()}catch(e){}sndUi();ondaUi()});

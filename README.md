@@ -9,7 +9,9 @@ Non c'è un video e non c'è un server: la scena e il suono si generano nel brow
 - Il sole e la luna sono calcolati per la campagna intorno a Napoli: albe, tramonti e fasi sono quelli veri.
 - Le stagioni seguono gli equinozi e i solstizi astronomici. Il castagno mette le foglie, le colora, le perde. Il lago riflette tutto.
 - Il meteo cambia giorno per giorno: nuvole, nebbia sul lago, pioggia, brina, qualche nevicata d'inverno.
-- Ogni tanto capita qualcosa: storni al tramonto d'autunno, fumo dai camini dei borghi, stelle cadenti (fitte intorno al 12 agosto), un arcobaleno dopo la pioggia, una vela, un airone.
+- Ogni tanto capita qualcosa: storni al tramonto d'autunno, fumo dai camini dei borghi, stelle cadenti (fitte intorno al 12 agosto), un arcobaleno dopo la pioggia, una vela, un airone, le gru in migrazione, un pesce che salta, una volpe di notte, le rondini d'estate, il pescatore che esce all'alba.
+- Il calendario si festeggia: fuochi d'artificio a mezzanotte di Capodanno, luminarie nei borghi dall'8 dicembre all'Epifania, la luna piena che sorge dorata sul lago, e il 16 agosto la festa di San Rocco nel borgo del campanile, con archi di luci, campane a festa e fuochi alle 23:30.
+- Si può toccare: un tocco sul lago lancia un sasso (cerchi e una nota della tonalità del momento, grave a sinistra e acuta a destra), un tocco sulla chioma fa cadere qualche foglia.
 
 ## Il suono
 
