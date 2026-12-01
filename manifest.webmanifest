@@ -1,0 +1,15 @@
+{
+  "name": "castagno",
+  "short_name": "castagno",
+  "description": "Un castagno in riva a un lago campano, in ASCII, sull'orologio vero. Con un paesaggio sonoro lento.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#050403",
+  "theme_color": "#050403",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

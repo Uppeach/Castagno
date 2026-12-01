@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050403">
+<link rel="icon" href="data:,">
+<meta name="description" content="Un castagno in riva a un lago campano, in ASCII, sull'orologio vero. Con un paesaggio sonoro lento.">
+<title>castagno</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet, contemplative, a window that is always open
+   IDEA: an LED/terminal panel showing a Campanian hillside that lives on the real clock
+   PICTURE: the full-screen ASCII scene itself, a chestnut tree in the wind
+   COLOUR and TYPE: ochre, rust and gold on near-black; JetBrains Mono everywhere
+   LAYOUT: full-bleed canvas, one status line bottom-left, a time panel on demand */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#050403;overflow:hidden}
+canvas{position:fixed;left:0;top:0;display:block}
+#hud{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));
+  font:500 13px/1.55 "JetBrains Mono",ui-monospace,monospace;color:#f1d2a4;letter-spacing:.02em;
+  text-shadow:0 0 8px rgba(255,160,70,.55);cursor:pointer;user-select:none;-webkit-user-select:none;
+  background:none;border:0;padding:6px 8px;text-align:left;border-radius:6px}
+#hud:focus-visible{outline:1px solid #f1d2a4}
+#snd{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));min-height:44px;padding:0 14px;
+  font:500 13px "JetBrains Mono",ui-monospace,monospace;color:#f1d2a4;background:rgba(12,9,6,.55);border:1px solid rgba(241,210,164,.3);border-radius:22px;cursor:pointer;
+  text-shadow:0 0 8px rgba(255,160,70,.55)}
+#snd[aria-pressed=true]{background:rgba(241,210,164,.14)}
+#snd:focus-visible{outline:2px solid #ffb35c}
+#snd.off{opacity:0;pointer-events:none}
+#hud .t{opacity:.95}#hud .s{opacity:.8;white-space:pre}
+#hud.off{opacity:0;pointer-events:none}
+#panel{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:84px;width:min(360px,calc(100vw - 28px));
+  background:rgba(12,9,6,.88);border:1px solid rgba(241,210,164,.25);border-radius:10px;padding:14px;
+  font:500 13px/1.5 "JetBrains Mono",ui-monospace,monospace;color:#f1d2a4;backdrop-filter:blur(6px)}
+#panel[hidden]{display:none}
+#panel{max-height:calc(100dvh - 100px);overflow-y:auto}
+#panel label{display:block;margin-bottom:10px}
+#panel input{display:block;width:100%;margin-top:4px;font:16px "JetBrains Mono",monospace;color:#f7e6cb;
+  background:#1a130c;border:1px solid rgba(241,210,164,.3);border-radius:6px;padding:8px;color-scheme:dark}
+#panel .row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+#panel button{font:500 13px "JetBrains Mono",monospace;color:#f1d2a4;background:#1a130c;min-height:44px;
+  border:1px solid rgba(241,210,164,.3);border-radius:6px;padding:0 12px;cursor:pointer;flex:1 1 auto}
+#panel button[aria-pressed=true]{background:#f1d2a4;color:#1a130c}
+#panel button:focus-visible,#panel input:focus-visible{outline:2px solid #ffb35c;outline-offset:1px}
+#hide{width:100%;margin-top:6px}
+#panel p{margin:8px 0 0;opacity:.65;font-size:12px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Animazione ASCII: un castagno nella campagna campana, sincronizzato su ora e stagione reali" role="img"></canvas>
+<button id="hud" aria-controls="panel" aria-expanded="false"><span class="t">castagno</span><br><span class="s" id="st">…</span></button>
+<button id="snd" aria-pressed="false" title="S">♪ ascolta</button>
+<div id="panel" hidden>
+  <label>Data e ora della scena<input type="datetime-local" id="dt" step="60"></label>
+  <div>Velocità</div>
+  <div class="row" id="speeds">
+    <button data-m="real" aria-pressed="true">tempo reale</button>
+    <button data-m="fast" aria-pressed="false">10 min/s</button>
+    <button data-m="seasons" aria-pressed="false">stagioni: 1 giorno/s</button>
+  </div>
+  <div>Stagione</div>
+  <div class="row" id="seasonsel">
+    <button data-s="" aria-pressed="true">dal calendario</button>
+    <button data-s="primavera" aria-pressed="false">primavera</button>
+    <button data-s="estate" aria-pressed="false">estate</button>
+    <button data-s="autunno" aria-pressed="false">autunno</button>
+    <button data-s="inverno" aria-pressed="false">inverno</button>
+  </div>
+  <button id="now">Torna ad adesso</button>
+  <p id="onda"></p>
+  <button id="hide">Nascondi la riga di stato</button>
+  <p>Tocca lo schermo per farla ricomparire. Da tastiera: T apre questo pannello, H nasconde la riga, S accende il suono.</p>
+</div>
+<script src="partitura.js"></script>
+<script src="suono.js"></script>
+<script>
+{
+// ───────────────────────── utilities
+const TAU=Math.PI*2, D2R=Math.PI/180, LAT=40.85, LON=14.27; // campagna intorno a Napoli
+const clamp=(x,a=0,b=1)=>x<a?a:x>b?b:x;
+const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
+const mix=(a,b,t)=>a+(b-a)*t;
+const mix3=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+const mul3=(a,k)=>[a[0]*k,a[1]*k,a[2]*k];
+const add3=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hash2(x,y){let h=(Math.imul(x|0,374761393)+Math.imul(y|0,668265263))|0;h=Math.imul(h^h>>>13,1274126177);return((h^h>>>16)>>>0)/4294967296}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+  const a=hash2(xi,yi),b=hash2(xi+1,yi),c=hash2(xi,yi+1),d=hash2(xi+1,yi+1);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v}
+function fbm(x,y,o){let s=0,a=.5,n=0,X=x*.8-y*.6,Y=x*.6+y*.8;  // rotated octaves hide the value-noise grid
+  for(let i=0;i<o;i++){s+=a*vnoise(X,Y);n+=a;a*=.5;const t=X;X=(t*1.6-Y*1.2)+3.1;Y=(t*1.2+Y*1.6)+1.7}return s/n}
+function stops(list,x){ // piecewise linear on sorted [x,[r,g,b]]
+  if(x<=list[0][0])return list[0][1];
+  for(let i=1;i<list.length;i++)if(x<=list[i][0]){const a=list[i-1],b=list[i];return mix3(a[1],b[1],(x-a[0])/(b[0]-a[0]))}
+  return list[list.length-1][1]}
+
+// ───────────────────────── sky mechanics: sun, moon, seasons (Meeus mean equinoxes/solstices)
+function eqsol(y){const Y=(y-2000)/1000,f=(a,b,c,d,e)=>a+b*Y+c*Y*Y+d*Y**3+e*Y**4;
+  return[f(2451623.80984,365242.37404,.05169,-.00411,-.00057),f(2451716.56767,365241.62603,.00325,.00888,-.0003),
+         f(2451810.21715,365242.01767,-.11575,.00337,.00078),f(2451900.05952,365242.74049,-.06223,-.00823,.00032)]
+         .map(j=>(j-2440587.5)*864e5)}
+const evCache={};
+function seasonP(ms){ // 0 spring equinox · 1 summer solstice · 2 autumn equinox · 3 winter solstice · 4 next spring
+  const y=new Date(ms).getUTCFullYear();
+  if(!evCache[y]){const ev=[];for(const yy of[y-1,y,y+1])eqsol(yy).forEach((t,i)=>ev.push([t,i]));ev.sort((a,b)=>a[0]-b[0]);evCache[y]=ev}
+  const ev=evCache[y];
+  for(let i=0;i<ev.length-1;i++)if(ms>=ev[i][0]&&ms<ev[i+1][0])return ev[i][1]+(ms-ev[i][0])/(ev[i+1][0]-ev[i][0]);
+  return 0}
+function sky(ms){
+  const d=ms/864e5+2440587.5-2451545;
+  const g=(357.529+.98560028*d)*D2R,q=280.459+.98564736*d;
+  const L=(q+1.915*Math.sin(g)+.02*Math.sin(2*g))*D2R,e=(23.439-3.6e-7*d)*D2R;
+  const lst=(((18.697374558+24.06570982441908*d)%24)*15+LON)*D2R, la=LAT*D2R;
+  const pos=lam=>{const ra=Math.atan2(Math.cos(e)*Math.sin(lam),Math.cos(lam)),dec=Math.asin(Math.sin(e)*Math.sin(lam)),ha=lst-ra;
+    const alt=Math.asin(Math.sin(la)*Math.sin(dec)+Math.cos(la)*Math.cos(dec)*Math.cos(ha));
+    const az=Math.atan2(-Math.sin(ha),Math.tan(dec)*Math.cos(la)-Math.sin(la)*Math.cos(ha));
+    return{alt:alt/D2R,az:((az/D2R)+360)%360}};
+  const D=((297.8501921+12.19074912*d)%360+360)%360; // mean elongation of the moon
+  const moon=pos(L+D*D2R);moon.phase=D/360;moon.illum=(1-Math.cos(D*D2R))/2;
+  return{sun:pos(L),moon}}
+
+// ───────────────────────── season curves (p in [0,4))
+const crownAmt=p=>p<2?smooth((p-.1)/.55):1-smooth((p-2.3)/.8);           // share of leaf clusters alive
+const fallRate=p=>p>2.05&&p<3.25?Math.exp(-(((p-2.62)/.3)**2)):0;        // leaves letting go
+const litterAmt=p=>p>=2.2?.55*smooth((p-2.3)/.6):p<.45?.55*(1-smooth(p/.45)):0;
+const GRASS=[[0,[.40,.54,.20]],[.6,[.42,.58,.20]],[1.2,[.62,.58,.26]],[1.7,[.74,.60,.32]],[2.2,[.66,.56,.28]],[2.7,[.52,.50,.24]],[3.3,[.40,.44,.22]],[4,[.40,.54,.20]]];
+const WOOD1=[[0,[.32,.46,.20]],[.5,[.30,.48,.18]],[1.5,[.24,.36,.15]],[2.2,[.40,.40,.16]],[2.55,[.70,.42,.14]],[2.9,[.52,.30,.15]],[3.2,[.34,.26,.20]],[3.9,[.32,.30,.22]],[4,[.32,.46,.20]]];
+const WOOD2=[[0,[.42,.56,.24]],[.5,[.36,.52,.20]],[1.5,[.30,.40,.18]],[2.2,[.56,.52,.20]],[2.55,[.86,.62,.18]],[2.9,[.66,.40,.16]],[3.2,[.40,.32,.24]],[3.9,[.38,.36,.26]],[4,[.42,.56,.24]]];
+const LEAF=[[0,[.30,.47,.17]],[.35,[.62,.60,.18]],[.55,[.93,.67,.16]],[.75,[.92,.43,.12]],[.9,[.68,.27,.10]],[1,[.46,.24,.12]]];
+const FRESH=[.58,.74,.26], CATKIN=[.96,.90,.62];
+const LITTER=[[.80,.40,.12],[.64,.30,.12],[.90,.58,.18],[.52,.28,.14],[.72,.50,.16]];
+const SKY=[[-90,[.03,.05,.14],[.08,.09,.19]],[-18,[.03,.05,.14],[.09,.10,.21]],[-11,[.04,.06,.17],[.16,.12,.24]],
+  [-5,[.08,.10,.25],[.52,.28,.22]],[0,[.20,.26,.46],[.96,.54,.27]],[5,[.34,.46,.70],[1,.70,.40]],
+  [14,[.40,.58,.82],[.96,.82,.60]],[30,[.36,.58,.86],[.84,.86,.84]],[90,[.32,.56,.88],[.80,.86,.90]]];
+function skyCols(alt){for(let i=1;i<SKY.length;i++)if(alt<=SKY[i][0]){const a=SKY[i-1],b=SKY[i],t=(alt-a[0])/(b[0]-a[0]);return[mix3(a[1],b[1],t),mix3(a[2],b[2],t)]}return[SKY[8][1],SKY[8][2]]}
+
+// ───────────────────────── canvas + glyph atlas
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const gcv=document.createElement('canvas'),gctx=gcv.getContext('2d');      // coloured glyphs
+const mcv=document.createElement('canvas'),mctx=mcv.getContext('2d');      // white glyph mask, redrawn only where a glyph changes
+const ccv=document.createElement('canvas'),cctx=ccv.getContext('2d');      // 1 px per cell: glyph colours
+const bcv=document.createElement('canvas'),bctx=bcv.getContext('2d');      // 1 px per cell: ground colours
+const s1=document.createElement('canvas'),s1x=s1.getContext('2d'),s2=document.createElement('canvas'),s2x=s2.getContext('2d');
+const atlas=document.createElement('canvas'),actx=atlas.getContext('2d');
+const CHARS=[];for(let c=33;c<127;c++)CHARS.push(String.fromCharCode(c));
+const GI=ch=>CHARS.indexOf(ch);
+const STROKE=['-','/','|','\\'].map(GI);
+let FONT='"JetBrains Mono",ui-monospace,monospace';
+let DPR,W,H,cwd,chd,cols,rows,n,unit,A,cellScale=1;
+let col,fix,dk,lay,cov,landed,hc,dith,prevG,lut,lutSky,lutWater,img,bimg,glintN=0;
+const WATERY=.605;   // the far shore of the lake
+let villList=[],colX,farY,midY,nearY,gndY,shoreY,sRow,pTop,pBot,pRow,PX,Xt,treeK,tree,JX;
+
+function measureDensities(){
+  const s=48,c=document.createElement('canvas');c.width=s;c.height=s*1.3;const x=c.getContext('2d',{willReadFrequently:true});
+  const dens=CHARS.map(ch=>{x.clearRect(0,0,c.width,c.height);x.fillStyle='#fff';x.font=`500 ${s}px ${FONT}`;x.textAlign='center';x.textBaseline='middle';
+    x.fillText(ch,s/2,c.height/2);const d=x.getImageData(0,0,c.width,c.height).data;let t=0;for(let i=3;i<d.length;i+=4)t+=d[i];return t});
+  // fill letters only: soft, dotty shapes; slashes and bars are kept for outlines
+  const pool=[...".,:;'`+*ilrcvxzosnuaew0%&#"].map(GI);
+  const mx=Math.max(...pool.map(i=>dens[i])),mn=Math.min(...pool.map(i=>dens[i]));
+  lut=[];for(let k=0;k<64;k++){const tgt=mn+(mx-mn)*(k/63)**1.15;
+    lut.push(pool.map(i=>[Math.abs(dens[i]-tgt),i]).sort((a,b)=>a[0]-b[0]).slice(0,3).map(v=>v[1]))}
+  // sky, cloud and snow: dots only, light carried by colour, so glows stay soft
+  const sp=[...".,:;'`+*"].map(GI),smx=Math.max(...sp.map(i=>dens[i])),smn=Math.min(...sp.map(i=>dens[i]));
+  lutSky=[];for(let k=0;k<64;k++){const tgt=smn+(smx-smn)*(k/63);lutSky.push(sp.map(i=>[Math.abs(dens[i]-tgt),i]).sort((a,b)=>a[0]-b[0]).slice(0,2).map(v=>v[1]))}
+  // water: horizontal strokes, the way a lake reads at a distance
+  const wp=[...".,-~="].map(GI),wmx=Math.max(...wp.map(i=>dens[i])),wmn=Math.min(...wp.map(i=>dens[i]));
+  lutWater=[];for(let k=0;k<64;k++){const tgt=wmn+(wmx-wmn)*(k/63);lutWater.push(wp.map(i=>[Math.abs(dens[i]-tgt),i]).sort((a,b)=>a[0]-b[0]).slice(0,2).map(v=>v[1]))}
+}
+function buildAtlas(){
+  atlas.width=cwd*CHARS.length;atlas.height=chd;actx.clearRect(0,0,atlas.width,atlas.height);
+  actx.fillStyle='#fff';actx.font=`500 ${Math.round(chd*.9)}px ${FONT}`;actx.textAlign='center';actx.textBaseline='middle';
+  CHARS.forEach((ch,i)=>actx.fillText(ch,i*cwd+cwd/2,chd*.54));
+}
+
+// ───────────────────────── the chestnut tree (built once, scaled to the screen)
+// Space colonization (Runions et al. 2007): branches grow towards points scattered in the crown,
+// so the limbs fill a broad, low dome the way an old chestnut does. Pipe model for thickness.
+function buildTree(seed){
+  const R=rng(seed),trunkH=.10,CW=.88,CH=.50,ccy=-(trunkH+CH*.44);
+  const att=[];
+  while(att.length<420){const x=R()*2-1,y=R()*2-1,yy=y>0?y*1.45:y,rr=Math.hypot(x,yy);
+    if(rr>1||R()>.3+.7*rr)continue;att.push([x*CW/2+(R()-.5)*.02,ccy+y*CH/2])}
+  const nodes=[{x:0,y:0,p:-1}],D=.017,di=.22,kd=.034;
+  let cur=0;
+  for(let s=0;s<60;s++){const nd=nodes[cur];if(nd.y<-trunkH&&att.some(a=>Math.hypot(a[0]-nd.x,a[1]-nd.y)<di))break;
+    nodes.push({x:nd.x+(R()-.45)*.006,y:nd.y-D,p:cur});cur=nodes.length-1}
+  let checked=0;
+  for(let it=0;it<140&&att.length;it++){
+    const dirs=new Map();
+    for(const a of att){let best=-1,bd=di;for(let i=0;i<nodes.length;i++){const d=Math.hypot(a[0]-nodes[i].x,a[1]-nodes[i].y);if(d<bd){bd=d;best=i}}
+      if(best>=0){const v=dirs.get(best)||[0,0];v[0]+=(a[0]-nodes[best].x)/bd;v[1]+=(a[1]-nodes[best].y)/bd;dirs.set(best,v)}}
+    if(!dirs.size)break;
+    for(const[i,v]of dirs){const l=Math.hypot(v[0],v[1]);if(l<.25)continue;const nd=nodes[i];
+      nodes.push({x:nd.x+v[0]/l*D+(R()-.5)*.005,y:nd.y+v[1]/l*D+(R()-.5)*.005,p:i})}
+    for(let k=att.length-1;k>=0;k--){const a=att[k];for(let i=checked;i<nodes.length;i++)if(Math.hypot(a[0]-nodes[i].x,a[1]-nodes[i].y)<kd){att.splice(k,1);break}}
+    checked=nodes.length;
+  }
+  // pipe model: tips are twigs, every fork adds up
+  const E=2.3,acc=new Float64Array(nodes.length),rad=new Float64Array(nodes.length),tip=.0021;
+  for(let i=nodes.length-1;i>=0;i--){rad[i]=Math.max(tip,acc[i]**(1/E));if(nodes[i].p>=0)acc[nodes[i].p]+=rad[i]**E}
+  const fk=.03/rad[1];for(let i=0;i<nodes.length;i++){rad[i]=tip+(rad[i]-tip)*fk;const y=nodes[i].y;if(y>-.05)rad[i]*=1+(.05+y)/.05*.6}   // stout trunk, root flare
+  const segs=[],clus=[];
+  for(let i=1;i<nodes.length;i++){const a=nodes[i],b=nodes[a.p];segs.push([b.x,b.y,a.x,a.y,rad[a.p],rad[i],i])}
+  let x0=1e9,x1=-1e9,y0=1e9;
+  for(let i=0;i<nodes.length;i++){const nd=nodes[i];
+    if(rad[i]<.0062&&nd.y<-trunkH*.9&&R()<.62){const vx=nd.x/(CW/2),vy=(nd.y-ccy)/(CH/2),rr=Math.min(1,Math.hypot(vx,vy));
+      clus.push({x:nd.x+(R()-.5)*.02,y:nd.y+(R()-.5)*.02,r:.026+R()*.024,thr:clamp(R()*.86+(1-rr)*.14),sd:R()*1000,cj:(R()-.5)*.12,vx,vy,rr})}}
+  for(const c of clus){x0=Math.min(x0,c.x-c.r);x1=Math.max(x1,c.x+c.r);y0=Math.min(y0,c.y-c.r)}
+  return{segs,clus,h:-y0,w:x1-x0}
+}
+
+// ───────────────────────── layout
+const groundAt=X=>.805+.02*Math.sin(X*2.3+1)-.06*Math.exp(-(((X-Xt)/.30)**2));   // near shore, the tree on a small promontory
+function layout(){
+  DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;A=W/H;
+  const base=clamp(Math.min(W,H*1.6)/190,4.5,9)*cellScale;
+  cwd=Math.max(3,Math.round(base*DPR));chd=Math.round(cwd*1.3);
+  cols=Math.ceil(W*DPR/cwd);rows=Math.ceil(H*DPR/chd);n=cols*rows;unit=H*DPR;
+  for(const c of[cv,gcv,mcv]){c.width=cols*cwd;c.height=rows*chd}
+  cv.style.width=cols*cwd/DPR+'px';cv.style.height=rows*chd/DPR+'px';
+  ccv.width=bcv.width=cols;ccv.height=bcv.height=rows;
+  s1.width=Math.ceil(cv.width/4);s1.height=Math.ceil(cv.height/4);s2.width=Math.ceil(cv.width/12);s2.height=Math.ceil(cv.height/12);
+  img=cctx.createImageData(cols,rows);bimg=bctx.createImageData(cols,rows);
+  col=new Float32Array(n*3);fix=new Int16Array(n);dk=new Float32Array(n);lay=new Uint8Array(n);cov=new Float32Array(n);landed=new Float32Array(n*4);
+  hc=new Uint8Array(n);dith=new Float32Array(n);prevG=new Int16Array(n).fill(-2);
+  for(let k=0;k<n;k++){hc[k]=Math.floor(hash2(k,77)*3);const i=k%cols,j=(k/cols)|0;dith[k]=hash2(i*3+1,j*7+5)}
+  Xt=A*(A>1?.64:.52);
+  colX=new Float32Array(cols);farY=new Float32Array(cols);midY=new Float32Array(cols);nearY=new Float32Array(cols);gndY=new Float32Array(cols);shoreY=new Float32Array(cols);sRow=new Int32Array(cols);pTop=new Float32Array(cols);pBot=new Float32Array(cols);pRow=new Int32Array(cols);
+  PX=A*(A>1?.42:.5);
+  JX=A*(A>1?.2:.15);
+  for(let i=0;i<cols;i++){const X=(i+.5)*cwd/unit;colX[i]=X;
+    farY[i]=.40+.16*fbm(X*1.9+3,1.7,3);midY[i]=farY[i]+.022+.04*fbm(X*3.4+21,5.5,3);gndY[i]=groundAt(X);
+    // far shore with points and coves; wooded hills rise straight out of it, with a ragged treeline
+    shoreY[i]=Math.min(gndY[i]-.06,WATERY+.1*(fbm(X*2.2+40,9.1,3)-.5)+.016*Math.sin(X*8+1));
+    nearY[i]=Math.min(shoreY[i]-.04,.462+.11*fbm(X*2.6+11,4.2,3))+.008*(vnoise(X*150,3.3)-.5);
+    // a wooded point running into the lake from the left, with open water behind it
+    if(X<PX){const u=X/PX,th=.064*Math.sqrt(1-u**2.5)+.004;pBot[i]=.70-.018*u-.024*u**6+.006*Math.sin(X*14);pTop[i]=pBot[i]-th-.01*vnoise(X*150,8.1)}else{pTop[i]=pBot[i]=0}}
+  treeK=A>=.9?Math.min(.62/tree.h,(A*.94)/tree.w):Math.min(.6/tree.h,(A*1.32)/tree.w);   // on a phone the crown may spill past the edges
+  // hill towns: pick spots the crown (plus its sway) never reaches, and not on top of one another
+  let cx0=1e9,cx1=-1e9;for(const c of tree.clus){cx0=Math.min(cx0,c.x-c.r);cx1=Math.max(cx1,c.x+c.r)}
+  cx0=Xt+cx0*treeK-.05;cx1=Xt+cx1*treeK+.05;villList=[];
+  for(const[vx,vw,bell]of VILL){const x0=A*vx,ww=Math.max(4,Math.round(vw*cwd/8))*cwd/unit;
+    if(x0<.01||x0+ww>A-.01||(x0+ww>cx0&&x0<cx1)||villList.some(v=>Math.abs(v[0]-x0)<.09))continue;
+    villList.push([x0,vw,bell]);if(villList.length===3)break}
+  buildAtlas();particles.length=0;
+}
+
+// ───────────────────────── simulated time
+const sim={anchor:Date.now(),real:performance.now(),mode:'real'};
+// a season held still: the clock stays real, the calendar is moved to a day in that season
+let LOCK=null;try{LOCK=localStorage.getItem('castagno.stagione')||null}catch(e){}
+const LOCKDAY={primavera:[4,5],estate:[7,5],autunno:[10,5],inverno:[1,5]};   // the heart of each season
+function lockDate(ms){const d=new Date(ms),[M,D]=LOCKDAY[LOCK];return new Date(d.getFullYear(),M,D,d.getHours(),d.getMinutes(),d.getSeconds(),d.getMilliseconds()).getTime()}
+function setLock(v){LOCK=LOCKDAY[v]?v:null;try{LOCK?localStorage.setItem('castagno.stagione',LOCK):localStorage.removeItem('castagno.stagione')}catch(e){}
+  if(landed){particles.length=0;landed.fill(0)}syncPanel()}
+function simTimes(){
+  const e=(performance.now()-sim.real)/1000;
+  if(sim.mode==='fast'){const t=sim.anchor+e*600e3;return{ts:t,tl:t}}
+  if(sim.mode==='seasons'){return{ts:sim.anchor+e*864e5,tl:sim.anchor+Math.floor(e)*864e5}}
+  const t=sim.anchor+e*1000;return{ts:t,tl:t}}
+function setTime(ms,mode){const jump=Math.abs(ms-simTimes().tl)>36e5;sim.anchor=ms;sim.real=performance.now();if(mode)sim.mode=mode;
+  if(jump&&landed){particles.length=0;landed.fill(0)}syncPanel()}
+
+// ───────────────────────── weather from the calendar (same for everyone, day by day)
+const dayIdx=ms=>{const d=new Date(ms);return d.getFullYear()*400+Math.floor((d-new Date(d.getFullYear(),0,1))/864e5)};
+function weather(ms,p){
+  const di=dayIdx(ms),h=k=>hash2(di,k),hr=new Date(ms).getHours()+new Date(ms).getMinutes()/60;
+  const winter=p>=3||p<.15,snowP=winter?(p>=3.25&&p<3.75?.09:.04):0;
+  const snowDay=k=>hash2(dayIdx(ms-k*864e5),5)<snowP;
+  let snowing=snowDay(0)&&hr>=h(6)*10&&hr<h(6)*10+7, cover=0;
+  if(snowDay(0))cover=snowing?smooth((hr-h(6)*10)/4):(hr>h(6)*10?1:0);
+  for(let k=1;k<4;k++)if(snowDay(k))cover=Math.max(cover,1-k*.3-(hr/24)*.3);
+  const rainP=snowDay(0)?0:winter?.13:p>=2.2?.17:p<1?.09:.04,rainDay=hash2(di,21)<rainP,rs=3+h(22)*15,rd=2+h(23)*5;
+  const rainI=rainDay&&hr>rs&&hr<rs+rd?smooth((hr-rs)/.6)*smooth((rs+rd-hr)/.6)*(.45+.55*h(24)):0;
+  const wet=rainDay&&hr>rs?(hr<rs+rd?1:clamp(1-(hr-rs-rd)/4)):0;
+  const cloud=.06+.46*h(1)**1.5+(snowing?.45:0)+(rainDay&&hr>rs-2&&hr<rs+rd+1?.5:0);
+  const after=rainDay&&hr>=rs+rd?hr-rs-rd:-1;
+  return{rainI,wet,after,cloud:clamp(cloud),mist:h(2)<(p>2.2||p<.3?.65:.25)?.5+.5*h(3):0,wdir:h(4)<.62?1:-1,wbase:.25+.35*h(8)+(p>2.3&&p<3.6?.12:0),
+    snowing,cover:clamp(cover),frost:winter||p>2.75?(1-cloud)*.6:0,hr}
+}
+
+// ───────────────────────── particles
+const particles=[];
+const MOTION=matchMedia('(prefers-reduced-motion: reduce)').matches?.45:1;
+const WIN=[[.07,.012,0,1],[.21,.008,1,0],[.36,.022,2,1],[.78,.006,3,0],[.92,.016,4,1],[.29,.03,5,1],[.15,.014,6,2]];
+
+// ───────────────────────── one frame of the scene
+let tReal=0,acc=0,windNow=0,leafShare=0,lastHud=0,EXPO=1;
+function scene(dt){
+  let {ts,tl}=simTimes();const clock=tl;if(LOCK){ts=tl=lockDate(tl)}
+  const p=seasonP(ts),wx=weather(tl,p),{sun,moon}=sky(tl);
+  const t=tReal;
+  // wind: daily base plus slow gusts
+  const gust=clamp(fbm(t*.11,3.3,3)*1.6-.45);
+  const w=clamp(wx.wbase*(.55+gust*.9))*MOTION;windNow=w;const wd=wx.wdir;
+  // light
+  const [top,hor]=skyCols(sun.alt);
+  const sunI=smooth((sun.alt+1.5)/10),dayI=smooth((sun.alt+12)/16),warm=1-smooth((sun.alt-2)/22);
+  const sunC=mul3([1,mix(.95,.70,warm),mix(.86,.42,warm)],sunI);
+  const moonI=moon.alt>0?moon.illum*smooth(moon.alt/12)*(1-dayI):0;
+  const amb=add3(mul3([.50,.58,.72],.42*dayI),mul3([.22,.32,.66],(.52+moonI*.35)*(1-dayI*.6)));
+  const lit=k=>add3(mul3(sunC,k),amb);
+  const L1=lit(.95),L0=amb;
+  const sunX=A/2+((sun.az-180)/70)*(A/2),hz=.53,sunY=hz-(sun.alt/38)*(hz-.06);
+  const moonX=A/2+((moon.az-180)/70)*(A/2),moonY=hz-(moon.alt/38)*(hz-.06);
+  const sunSide=sunX>Xt?1:-1,starV=1-smooth((sun.alt+14)/8);
+  // season colours for this frame
+  const grass=stops(GRASS,p),wood1=stops(WOOD1,p),wood2=stops(WOOD2,p),litA=litterAmt(p);
+  const snowC=[.86,.90,.98],hazeC=mix3(hor,mul3(L1,.8),.25);
+  const ch=chd/unit,cw=cwd/unit,hz2=mix3(hor,top,.45);
+  col.fill(0);fix.fill(-1);cov.fill(0);
+  const mist=wx.mist*(smooth((11-wx.hr)/3)*smooth((sun.alt+6)/5)+.35*smooth((wx.hr-16)/2)*(1-smooth((wx.hr-22)/2)));
+  const cloudOff=t*.006*wd,cshK=sunI*smooth((wx.cloud-.05)/.3)*.5;
+  const cshadow=(X,Y)=>cshK>0?cshK*smooth((fbm(X*1.5+cloudOff+.4,Y*1.8+3.1,2)-(1-wx.cloud*.8))/.16):0;
+  // ── background layers, cell by cell
+  for(let j=0;j<rows;j++){const Y=(j+.5)*ch;
+    for(let i=0;i<cols;i++){const X=colX[i],k=j*cols+i,o=k*3;let r,g,b,dens=1;lay[k]=0;
+      const fy=farY[i],ny=nearY[i],gy=gndY[i];
+      if(Y<fy){ // SKY
+        const tY=clamp(Y/hz)**2.3;r=mix(top[0],hor[0],tY);g=mix(top[1],hor[1],tY);b=mix(top[2],hor[2],tY);
+        const ds=Math.hypot(X-sunX,(Y-sunY)*1.15);
+        if(sun.alt>-8){const gl=Math.exp(-ds*5)*(.35+.65*warm)*smooth((sun.alt+8)/6);r+=gl*.9;g+=gl*.55;b+=gl*.25}
+        const amber=(1-dayI)*Math.exp(-((fy-Y)/.15))*.32;r+=amber;g+=amber*.55;b+=amber*.2;  // Napoli glowing behind the hills
+        // stars
+        if(starV>0&&hash2(i,j)<.011){const hh=hash2(j,i),tw=.55+.45*Math.sin(t*(1+hh*3)+hh*60);const s=starV*(.35+.65*hh)*tw;r+=s*.85;g+=s*.9;b+=s;
+          if(s>.25)fix[k]=GI(hh>.8?'*':hh>.55?'+':'.')}
+        // moon
+        const dm=Math.hypot(X-moonX,Y-moonY),mr=.026;
+        if(moon.alt>-2){const halo=Math.exp(-dm*14)*.22*moon.illum*(1-dayI*.7);r+=halo*.8;g+=halo*.85;b+=halo;
+          if(dm<mr){const u=(X-moonX)/mr,v=(Y-moonY)/mr,edge=Math.sqrt(Math.max(0,1-v*v)),kk=Math.cos(moon.phase*TAU);
+            const litM=moon.phase<.5?u>kk*edge:u<-kk*edge;const s=litM?1.15:.06;
+            r=mix(r,.92*s+.02,.95);g=mix(g,.93*s+.02,.95);b=mix(b,.98*s+.03,.95)}}
+        // sun disc
+        if(ds<.03&&sun.alt>-1.5){const s=1.6;r=s;g=s*.88;b=s*.66}
+        // clouds
+        if(Y<fy-.005){const cn=fbm(X*1.5+cloudOff,Y*5.2,4),cd=smooth((cn-(1-wx.cloud*.8))/.16)*smooth((fy-Y)/.06);
+          if(cd>0){const under=fbm(X*1.5+cloudOff,Y*5.2+.25,3)>cn?.6:1;
+            const oc=smooth((wx.cloud-.55)/.35),cc=add3(add3(mul3(amb,.7-.2*oc),mul3(sunC,.75*under*(1-.75*oc))),mul3(hor,.3*(1-.5*oc)));
+            r=mix(r,cc[0],cd*.85);g=mix(g,cc[1],cd*.85);b=mix(b,cc[2],cd*.85);if(cd>.4&&fix[k]>=0)fix[k]=-1}}
+        dens=.5;
+      } else if(Y<ny){ // FAR HILLS: two ridges of seasonal woods, folds catching the sun, white hill towns, warm haze
+        const back=Y<midY[i],nn=vnoise(X*30,Y*48),t0=back?fy:midY[i],t1=back?midY[i]:ny,dv=clamp((Y-t0)/(t1-t0+1e-6));
+        let alb=mul3(mix3(wood1,wood2,smooth((nn-.3)/.45)),.84+.3*vnoise(X*80,Y*130));
+        const rel=clamp((vnoise(X*13+.015,Y*26)-vnoise(X*13-.015,Y*26))*7*sunSide,-1,1);
+        const lk=(1+.55*rel*(.25+.75*sunI)+(back?0:.06))*(1-cshadow(X,Y));
+        const fh=add3(mul3([hz2[0]*1.02,hz2[1]*.94,hz2[2]*1.1],.8),mul3(sunC,.06));   // lavender haze by day, rose at dusk
+        const aerial=clamp((back?.46:.3)+.26*dv**1.5);                                // valleys fill with haze, so every ridge stands out
+        r=mix(alb[0]*L1[0]*lk,fh[0],aerial);g=mix(alb[1]*L1[1]*lk,fh[1],aerial);b=mix(alb[2]*L1[2]*lk,fh[2],aerial);
+        const rim=Y-ch<fy||(!back&&Y-ch<midY[i]);
+        if(rim){fix[k]=Y-ch<fy?ridgeChar(farY,i):ridgeChar(midY,i);const rl=.45*sunI*warm;r+=sunC[0]*rl;g+=sunC[1]*rl;b+=sunC[2]*rl}   // the crest catches low sun
+        if(back)dens=.82;   // farthest ridge drawn in dots, like the sky
+        if(wx.cover>0){const s=wx.cover*.45;r=mix(r,snowC[0]*L1[0],s);g=mix(g,snowC[1]*L1[1],s);b=mix(b,snowC[2]*L1[2],s)}
+      } else if(Y<shoreY[i]){ // NEAR HILLS down to the far shore: woods and a few clearings
+        const sy=shoreY[i],depth=clamp((Y-ny)/(sy-ny)),nn=vnoise(X*44,Y*70)*.6+vnoise(X*10,Y*14)*.4;
+        let alb=mix3(wood1,wood2,smooth((nn-.35)/.4));
+        alb=mul3(alb,(.66+.52*vnoise(X*95,Y*150))*(1.12-.32*depth)*(1-cshadow(X,Y)));        // lumpy canopy, sunlit crowns above, shade below; cloud shadows
+        if(vnoise(X*7+2,Y*22)>.72)alb=mix3(grass,[.74,.60,.32],p>1.3&&p<3?.5:.1);
+        if(Y+ch>sy)alb=hash2(i,9)<.25?[.55,.50,.42]:mul3(alb,.5);           // dark waterline, a few pale rocks
+        const aerial=.3*(1-depth);r=mix(alb[0]*L1[0],hazeC[0],aerial);g=mix(alb[1]*L1[1],hazeC[1],aerial);b=mix(alb[2]*L1[2],hazeC[2],aerial);
+        if(Y-ch<ny)fix[k]=ridgeChar(nearY,i);
+        if(wx.cover>0){const s=wx.cover*(.55+.35*vnoise(X*40,Y*60));r=mix(r,snowC[0]*L1[0],s);g=mix(g,snowC[1]*L1[1],s);b=mix(b,snowC[2]*L1[2],s);dens=1-.4*s}
+        if(mist>0){const m=mist*Math.exp(-(((Y-shoreY[i]+.012)/.045)**2))*(.55+.45*fbm(X*4-t*.012*wd,Y*12,2));
+          const fc=add3(mul3(L1,.75),mul3(hor,.25));r=mix(r,fc[0],m);g=mix(g,fc[1],m);b=mix(b,fc[2],m)}
+      } else if(Y<gy&&Y>=pTop[i]&&Y<pBot[i]){ // THE POINT: nearer, so sharper and warmer than the far woods
+        const d=clamp((Y-pTop[i])/(pBot[i]-pTop[i]+1e-6)),nn=vnoise(X*50,Y*80)*.6+vnoise(X*12,Y*16)*.4;
+        let alb=mul3(mix3(wood1,wood2,smooth((nn-.3)/.4)),(.7+.55*vnoise(X*110,Y*170))*(1.18-.45*d));
+        if(Y+ch>pBot[i])alb=hash2(i,19)<.3?[.58,.52,.44]:mul3(alb,.45);
+        const aerial=.12;r=mix(alb[0]*L1[0],hazeC[0],aerial);g=mix(alb[1]*L1[1],hazeC[1],aerial);b=mix(alb[2]*L1[2],hazeC[2],aerial);
+        if(Y-ch<pTop[i])fix[k]=ridgeChar(pTop,i);
+        if(wx.cover>0){const s=wx.cover*(.6+.35*vnoise(X*40,Y*60));r=mix(r,snowC[0]*L1[0],s);g=mix(g,snowC[1]*L1[1],s);b=mix(b,snowC[2]*L1[2],s);dens=1-.4*s}
+      } else if(Y<gy){ // THE LAKE: filled in after the lights, as a reflection
+        r=g=b=0;lay[k]=2;
+      } else { // FOREGROUND GRASS around the tree
+        const sway=t*.9*w*wd*(.3+.7*clamp((Y-gy)/.15));
+        const tex=.72+.42*vnoise(i*.42+sway*6,j*.55);
+        let alb=mul3(mix3(grass,[.30,.34,.16],.35),tex);
+        const near=.25+.75*Math.exp(-(((X-Xt)/.34)**2));
+        if(litA>0&&hash2(i,j+777)<litA*near){const lc=LITTER[Math.floor(hash2(i+3,j)*5)];alb=p>3.1?mix3(lc,[.38,.26,.16],.5):lc}
+        if(Y-gy<ch*1.7)alb=mix3(alb,wx.wet>0?[.36,.32,.26]:[.52,.46,.35],.8);     // pebbles and sand at the water's edge
+        r=alb[0]*L1[0];g=alb[1]*L1[1];b=alb[2]*L1[2];
+        if(wx.wet>0){const wv=1-.28*wx.wet;r*=wv;g*=wv;b*=wv*1.05}
+        const sh=Math.exp(-(((X-(Xt-sunSide*.12))/.2)**2))*Math.exp(-(((Y-gy-.03)/.05)**2))*sunI*.55;  // tree shadow
+        const cs=1-sh-cshadow(X,Y*.6);r*=cs;g*=cs;b*=cs;
+        if(wx.cover>0||wx.frost>0){const s=Math.max(wx.cover*(.7+.3*vnoise(i*.3,j*.4)),wx.frost*smooth((10.5-wx.hr)/2.5)*.45);
+          r=mix(r,snowC[0]*L1[0],s);g=mix(g,snowC[1]*L1[1],s);b=mix(b,snowC[2]*L1[2],s);dens=1-.4*s}
+        if(Y-ch<gy)fix[k]=ridgeChar(gndY,i);
+        const la=landed[k*4+3];if(la>.02){r=mix(r,landed[k*4],la);g=mix(g,landed[k*4+1],la);b=mix(b,landed[k*4+2],la)}
+      }
+      col[o]=r;col[o+1]=g;col[o+2]=b;dk[k]=dens}}
+  skyEvents(tl,p,sun,wx,t,w,wd,L1,sunC,sunX,ch,cw);
+  villages(t,tl,wx,L1,sun.alt,hz2,sunC,ch,cw);
+  smoke(t,p,w,wd,wx,L1,ch);
+  // lit windows of the farmhouses on the hills
+  if(sun.alt<-1)for(const wn of WIN){const X=A*wn[0],i=Math.floor(X/cw);if(i<0||i>=cols)continue;
+    const hr=wx.hr,on=(hr>16.5+hash2(dayIdx(tl),wn[2])*1.5&&hr<22+hash2(dayIdx(tl),wn[2]+9)*2.5)||(hr>5.5&&hr<7.3&&hash2(dayIdx(tl),wn[2]+4)<.6);
+    if(!on)continue;const j=Math.floor((wn[3]===2?pTop[i]+wn[1]:Math.min(shoreY[i]-.012,(wn[3]?nearY[i]:farY[i])+wn[1]))/ch),k=j*cols+i;if(j<0||j>=rows)continue;
+    if(wn[3]===2&&!pTop[i])continue;const wb=wn[3]?1.5:.8;col[k*3]=wb;col[k*3+1]=wb*.63;col[k*3+2]=wb*.28;fix[k]=GI(wn[2]%2?'#':'o')}
+  // ── the lake, then the reeds on the near shore
+  glintN=lake(t,w,wd,wx,L1,sunC,sunX,sunI,moonX,moon,moonI,mist,hor,ch);
+  reeds(t,w,wd,p,L1,ch);
+  sail(tl,sun,wx,w,L1,ch,cw);
+  heron(tl,sun,wx,L1,ch,cw);
+  jetty(t,w,wd,wx,L1,sun.alt,ch,cw);
+  // ── the chestnut
+  drawTree(p,t,w,wd,L1,L0,sunC,sunSide,wx,ch,cw);
+  // ── particles
+  stepParticles(dt,p,t,w,wd,gust,wx,L1,ch,cw,sun.alt);
+  leafShare=crownAmt(p);EXPO=1+1.5*(1-dayI);
+  window.__scena={p,alt:sun.alt,hr:wx.hr,w,gust,wd,rainI:wx.rainI,cover:wx.cover,leaf:leafShare,day:String(dayIdx(tl)),ev:EV};
+  return{p,ts,tl,clock,wx,sun,moon}
+}
+// hill towns: plaster houses, tiled roofs, a bell tower; lights at dusk
+const VILL=[[.07,7,0],[.25,9,1],[.95,6,1],[.16,6,0],[.33,7,1],[.88,7,0],[.04,5,1]];   // candidates, in order of preference
+// ───────────────────────── rare events, read from the clock: the same for everyone who is looking
+let EV={},smokeOn=false;
+const RB=[[.88,.22,.2],[.96,.55,.16],[.96,.9,.3],[.36,.8,.32],[.26,.56,.95],[.34,.3,.82],[.56,.3,.74]];
+function skyEvents(tl,p,sun,wx,t,w,wd,L1,sunC,sunX,ch,cw){
+  EV={};const sec=tl/1000,di=dayIdx(tl);
+  const skyCell=(i,j,Y)=>i>=0&&i<cols&&j>=0&&j<rows&&Y<farY[i]-.004;
+  // a rainbow, in the half hour after the rain stops while the sun is out, on the side away from the sun
+  if(wx.after>=0&&wx.after<.9&&sun.alt>4&&sun.alt<42&&wx.cloud<.9){
+    const a=smooth(wx.after/.12)*(1-smooth((wx.after-.55)/.3))*.62,cx=Xt>A/2?A*.24:A*.76,cy=.7,R0=.38;
+    for(let j=0;j<rows;j++){const Y=(j+.5)*ch;if(Y>.62)break;for(let i=0;i<cols;i++){if(!skyCell(i,j,Y))continue;
+      const band=(Math.hypot(colX[i]-cx,Y-cy)-R0)/.0105;if(band<0||band>=7)continue;
+      const c=RB[6-Math.floor(band)],k=(j*cols+i)*3,m=a*(1-.5*Math.abs(band%1-.5));
+      col[k]=mix(col[k],c[0]*(.5+sunC[0]),m);col[k+1]=mix(col[k+1],c[1]*(.5+sunC[1]),m);col[k+2]=mix(col[k+2],c[2]*(.5+sunC[2]),m)}}
+    EV.arcobaleno={id:di*100+Math.floor(wx.hr)}}
+  // starlings at dusk in autumn and winter: a murmuration that folds and unfolds over the far hills
+  if(p>=2.25&&p<3.7&&wx.hr>12&&sun.alt>-4.5&&sun.alt<5&&hash2(di,31)<.75&&wx.rainI<.1){
+    const fade=smooth((5-sun.alt)/1.5)*smooth((sun.alt+4.5)/1.5),T=t,side=Xt>A*.5?.26:.74;
+    const cx=A*side+.1*Math.sin(T/37),cy=.24+.06*Math.sin(T/23),N=Math.round(190*fade),str=1+.6*Math.sin(T*.19),rot=.5*Math.sin(T*.07),cr=Math.cos(rot),sr=Math.sin(rot);
+    const sc=clamp(A,.6,1.2);
+    for(let b=0;b<N;b++){const u=hash2(b,61)*2-1,v=hash2(b,62)*2-1;
+      let x=u*.15*str+.045*Math.sin(T*.8+v*3.1),y=v*.06/str+.028*Math.sin(T*.6+u*4.2);x+=.035*Math.sin(y*22+T*.9);
+      const X=cx+(x*cr-y*sr)*sc,Y=cy+(x*sr+y*cr)*sc,i=Math.floor(X/cw),j=Math.floor(Y/ch);if(!skyCell(i,j,Y))continue;
+      const k=j*cols+i,o=k*3,dark=.5;col[o]*=dark;col[o+1]*=dark;col[o+2]*=dark*1.08;fix[k]=fix[k]===GI("'")?GI(':'):fix[k]===GI(':')?GI(';'):GI("'")}
+    if(N>0)EV.storni={a:fade,pan:side*2-1}}
+  // falling stars on clear nights; many around the Perseids, 12 August
+  if(sun.alt<-11&&wx.cloud<.6){
+    const d0=new Date(tl),dd=(Date.UTC(d0.getFullYear(),d0.getMonth(),d0.getDate())-Date.UTC(d0.getFullYear(),7,12))/864e5;
+    const rate=.035+.5*Math.exp(-((dd/2.2)**2))+.12*Math.exp(-((dd/11)**2)),bk=Math.floor(sec/9);
+    for(const b of[bk-1,bk]){if(hash2(b,71)>=rate)continue;const t0=b*9+hash2(b,72)*7,u=(sec-t0)/1.4;if(u<0||u>=1.4)continue;
+      const x0=hash2(b,73)*A,y0=.04+hash2(b,74)*.22,dir=hash2(b,75)<.5?-1:1,ang=.45+hash2(b,76)*.35,len=.3,fade=u<1?1:(1.4-u)/.4;
+      for(let s2=0;s2<16;s2++){const q=Math.min(u,1)-s2*.035;if(q<0)break;const X=x0+dir*Math.cos(ang)*len*q,Y=y0+Math.sin(ang)*len*q,i=Math.floor(X/cw),j=Math.floor(Y/ch);
+        if(!skyCell(i,j,Y))continue;const k=j*cols+i,o=k*3,br=(1-s2/16)*fade*1.9;col[o]=Math.max(col[o],.85*br);col[o+1]=Math.max(col[o+1],.9*br);col[o+2]=Math.max(col[o+2],br);dk[k]=1;
+        fix[k]=s2===0?GI('*'):(dir>0?STROKE[3]:STROKE[1])}
+      EV.meteora={id:b,pan:x0/A*2-1}}}
+}
+// a grey heron crossing low over the lake, now and then: long bowed wings, neck tucked, legs trailing
+function heron(tl,sun,wx,L1,ch,cw){
+  const sec=tl/1000;if(sun.alt<3||wx.rainI>.2)return;const sl=Math.floor(sec/900);if(hash2(sl,81)>=.3)return;
+  const t0=sl*900+hash2(sl,82)*800,u=(sec-t0)/55;if(u<0||u>=1)return;
+  const dir=hash2(sl,83)<.5?1:-1,X=dir>0?-.05+u*(A+.1):A+.05-u*(A+.1),i=Math.floor(X/cw);if(i<0||i>=cols)return;
+  const Y=shoreY[i]+.035+hash2(sl,84)*.04+.006*Math.sin(u*9),j=Math.floor(Y/ch),up=Math.sin(sec*2.6)>0,gc=[.30,.32,.38];
+  const shape=up?['\\','\\','o','/','/']:['/','/','o','\\','\\'];
+  const put=(ii,jj,g)=>{if(ii<0||ii>=cols||jj<0||jj>=rows)return;const k=jj*cols+ii,o=k*3;col[o]=gc[0]*L1[0];col[o+1]=gc[1]*L1[1];col[o+2]=gc[2]*L1[2];fix[k]=GI(g);lay[k]=0;dk[k]=1};
+  shape.forEach((g,q)=>put(i+q-2,j+(q===2?0:up?-(q===0||q===4?1:0):(q===0||q===4?1:0)),g));
+  put(i-2*dir,j,'-');put(i-3*dir,j,'-');                                                   // the legs trailing behind
+  EV.airone={id:sl,pan:X/A*2-1}}
+// a white sail far off on the lake, crossing in a quarter of an hour
+function sail(tl,sun,wx,w,L1,ch,cw){
+  const sec=tl/1000;if(sun.alt<2||wx.rainI>.3||w<.12)return;const sl=Math.floor(sec/1500);if(hash2(sl,91)>=.45)return;
+  const t0=sl*1500+hash2(sl,92)*600,u=(sec-t0)/780;if(u<0||u>=1)return;
+  const dir=hash2(sl,93)<.5?1:-1,X=dir>0?.02+u*(A-.04):A-.02-u*(A-.04),i=Math.floor(X/cw);if(i<1||i>=cols-2)return;
+  const j=Math.floor((shoreY[i]+.05)/ch),put=(ii,jj,c,g)=>{if(jj<0||jj>=rows)return;const k=jj*cols+ii;if(lay[k]!==2&&jj>=j)return;const o=k*3;col[o]=c[0]*L1[0];col[o+1]=c[1]*L1[1];col[o+2]=c[2]*L1[2];fix[k]=GI(g);lay[k]=0;dk[k]=1};
+  const wht=[1,.97,.9],hl=[.42,.28,.2];   // a lateen sail: mast, the white triangle leaning with the wind, a dark hull
+  put(i,j-3,wht,'|');put(i,j-2,wht,'|');put(i+dir,j-2,wht,dir>0?'\\':'/');put(i,j-1,wht,'|');put(i+dir,j-1,wht,'#');put(i+2*dir,j-1,wht,dir>0?'\\':'/');
+  for(let q=-1;q<=2;q++)put(i+q*dir,j,hl,q===-1?(dir>0?'\\':'/'):q===2?(dir>0?'/':'\\'):'_');
+  const rk=(j+1)*cols+i;if(j+1<rows&&lay[rk]===2){col[rk*3]=mix(col[rk*3],.8*L1[0],.4);col[rk*3+1]=mix(col[rk*3+1],.8*L1[1],.4);col[rk*3+2]=mix(col[rk*3+2],.8*L1[2],.4);fix[rk]=GI('~')}
+  EV.vela={}}
+// chimney smoke from the hill towns on cold mornings and evenings
+function smoke(t,p,w,wd,wx,L1,ch){
+  smokeOn=(p>2.75||p<.35)&&((wx.hr>6&&wx.hr<10.5)||wx.hr>16.5)&&wx.rainI<.3;if(!smokeOn||!chimneys.length)return;
+  for(const[ci,cj]of chimneys)for(let q=1;q<=9;q++){const j=cj-q,i=Math.round(ci+wd*w*q*q*.12+Math.sin(t*.7+q*.8+ci)*.6);if(i<0||i>=cols||j<0)continue;
+    const k=j*cols+i,o=k*3,a=.55*(1-q/10),g=.62+.3*L1[1];col[o]=mix(col[o],g*.95,a);col[o+1]=mix(col[o+1],g*.95,a);col[o+2]=mix(col[o+2],g,a);fix[k]=GI(q<3?(q%2?'(':')'):q<6?'~':'.')}
+  EV.fumo={}}
+let chimneys=[];
+function villages(t,tl,wx,L1,sunAlt,hz2,sunC,ch,cw){
+  chimneys=[];
+  const di=dayIdx(tl),fh=add3(mul3([hz2[0]*1.02,hz2[1]*.94,hz2[2]*1.1],.8),mul3(sunC,.06)),night=sunAlt<-2;
+  for(const[vx,vw,bell]of villList){
+    const c0=Math.floor(vx/cw),wv=Math.max(4,Math.round(vw*cwd/8));if(c0<1||c0+wv>=cols)continue;
+    let base=0;for(let i=c0;i<c0+wv;i++)base=Math.max(base,midY[i]<nearY[i]-.015?midY[i]:farY[i]);
+    const jb=Math.floor((base+.018)/ch),back=base>=farY[c0]&&!(midY[c0]<nearY[c0]-.015);
+    const hz=back?.5:.32,put=(i,j,a,g)=>{if(i<0||i>=cols||j<0||j>=rows)return;const k=j*cols+i,o=k*3;
+      col[o]=mix(a[0]*L1[0],fh[0],hz);col[o+1]=mix(a[1]*L1[1],fh[1],hz);col[o+2]=mix(a[2]*L1[2],fh[2],hz);fix[k]=g;lay[k]=0;dk[k]=1};
+    const wall=[.94,.88,.76],roof=[.80,.42,.28],shade=[.62,.56,.50];
+    for(let q=0;q<wv;q++){const i=c0+q,hh=hash2(i,71);
+      const lit=(q/wv<.5)===(sunAlt>0&&sunC[0]>0&&true);
+      put(i,jb,q%3===2?shade:wall,GI(hh<.4?'H':hh<.7?'n':'m'));
+      if(hh>.25)put(i,jb-1,roof,GI(hh>.8?'A':'^'));
+      if(night&&hash2(i,di)<.4){const k=jb*cols+i;col[k*3]=1.25;col[k*3+1]=.78;col[k*3+2]=.34;fix[k]=GI(hh<.5?'o':'#')}
+      // a second tier of houses climbing the hill
+      if(q>wv*.2&&q<wv*.75){const h2=hash2(i,73);put(i,jb-2,q%2?wall:shade,GI(h2<.5?'n':'H'));if(h2>.2)put(i,jb-3,roof,GI('^'));
+        if(night&&hash2(i,di+5)<.35){const k=(jb-2)*cols+i;if(jb-2>=0){col[k*3]=1.15;col[k*3+1]=.72;col[k*3+2]=.3;fix[k]=GI('o')}}}}
+    chimneys.push([c0+1+Math.floor(hash2(c0,5)*(wv-2)),jb-(wv>5?3:1)]);
+    if(bell){const bi=c0+Math.floor(wv*.62);for(let q=1;q<=5;q++)put(bi,jb-q,q===5?roof:wall,GI(q===5?'A':q===4?'n':'|'))}
+  }
+}
+const REED=[[0,[.42,.52,.22]],[1.2,[.40,.54,.20]],[2,[.62,.56,.28]],[2.6,[.76,.62,.32]],[3.3,[.56,.46,.30]],[4,[.42,.52,.22]]];
+function lake(t,w,wd,wx,L1,sunC,sunX,sunI,moonX,moon,moonI,mist,hor,ch){
+  let wRow=rows;for(let i=0;i<cols;i++){sRow[i]=Math.ceil(shoreY[i]/ch-.5);pRow[i]=pBot[i]>0?Math.ceil(pBot[i]/ch-.5):-1;wRow=Math.min(wRow,sRow[i])}
+  const deep=[.06,.16,.20],fr=Math.floor(t*7),rainI=wx.rainI;let gl=0;
+  const mC=[.9,.92,1],mGlow=moonI*(moon.alt>0?1:0),fc=add3(mul3(L1,.75),mul3(hor,.25));
+  for(let j=wRow;j<rows;j++){
+    const Y=(j+.5)*ch,depth=clamp((Y-WATERY)/.2),amp=(.4+3.2*w+2*rainI)*(.25+depth*1.2);
+    const rowOff=(vnoise(j*.55,t*.55)-.5)*2*amp,Rf=mix(.82,.5,depth);
+    for(let i=0;i<cols;i++){const k=j*cols+i;if(lay[k]!==2)continue;const o=k*3,X=colX[i],ax=pRow[i]>=0&&j>=pRow[i]?pRow[i]:sRow[i],jr=Math.max(0,2*ax-j-1);
+      const mm=mist>0?mist*Math.exp(-(((Y-shoreY[i]+.012)/.045)**2)):0;
+      const off=Math.round(rowOff+(vnoise(i*.12+t*.25*wd,j*.9+t*.4)-.5)*amp*.8);
+      const so=(jr*cols+Math.min(cols-1,Math.max(0,i+off)))*3,band=.78+.38*vnoise(i*.08-t*.15*wd,j*1.7+t*.3);
+      let r=col[so]*Rf*band+deep[0]*L1[0]*(1-Rf),g=col[so+1]*Rf*band+deep[1]*L1[1]*(1-Rf),b=col[so+2]*Rf*band+deep[2]*L1[2]*(1-Rf);
+      if(mm>0){const m=mm*(.55+.45*fbm(X*4-t*.012*wd,Y*12,2));r=mix(r,fc[0],m);g=mix(g,fc[1],m);b=mix(b,fc[2],m)}
+      lay[k]=2;dk[k]=1;fix[k]=-1;
+      if(j===ax){const f=.55;r=mix(r,hor[0]*.9+.04,f);g=mix(g,hor[1]*.9+.04,f);b=mix(b,hor[2]*.9+.05,f);fix[k]=STROKE[0]}   // the bright seam where far shore meets water
+      // a glitter path under the sun or the moon, widening towards us
+      const pw=.025+.22*depth;
+      if(sunI>.05){const dx=Math.abs(X-sunX);if(dx<pw&&hash2(i*13+fr,j*7+1)<.2*(1-dx/pw)*sunI*clamp(1-wx.cloud*1.1)){
+        const s=1.3+hash2(i,j+fr);r=sunC[0]*s+.3;g=sunC[1]*s+.25;b=sunC[2]*s+.15;fix[k]=GI(hash2(j,i+fr)<.3?'*':hash2(j,i+fr)<.6?'+':'-');gl++}}
+      if(mGlow>.05){const dx=Math.abs(X-moonX);if(dx<pw*.8&&hash2(i*11+fr,j*5+3)<.22*(1-dx/(pw*.8))*mGlow){
+        const s=.9+.6*hash2(i,j+fr);r=mC[0]*s;g=mC[1]*s;b=mC[2]*s;fix[k]=GI(hash2(j,i+fr)<.4?'+':'-');gl++}}
+      if(rainI>0&&hash2(i+fr*31,j*3)<.007*rainI){fix[k]=GI(hash2(i,j+fr)<.5?'o':'.');r+=.22*L1[0]+.08;g+=.26*L1[1]+.08;b+=.3*L1[2]+.1}
+      if(Y+ch>=gndY[i]&&w>.22){const f=(.25+.5*w)*(.6+.4*Math.sin(t*2.1+i*.7));fix[k]=GI('~');r=mix(r,.85*L1[0]+.05,f);g=mix(g,.9*L1[1]+.05,f);b=mix(b,.95*L1[2]+.06,f)}
+      col[o]=r;col[o+1]=g;col[o+2]=b}}
+  return gl}
+// a wooden jetty runs out from the near shore, with a gozzo tied at its end
+function jetty(t,w,wd,wx,L1,sunAlt,ch,cw){
+  const sc=clamp(A/1.4,.5,1),y0=groundAt(JX)+.004,y1=y0-.088*sc,h0=.07*sc,h1=.044*sc,wood=[.50,.36,.22],plk=wx.wet>0?mul3(wood,.75):wood;
+  const put=(i,j,c,ch,lz)=>{if(i<0||i>=cols||j<0||j>=rows)return;const k=j*cols+i,o=k*3;col[o]=c[0];col[o+1]=c[1];col[o+2]=c[2];fix[k]=ch;lay[k]=lz||0;dk[k]=1};
+  const j0=Math.floor(y1/ch),j1=Math.floor(y0/ch);
+  for(let j=j0;j<=j1;j++){const Y=(j+.5)*ch,u=clamp((Y-y1)/(y0-y1)),hw=mix(h1,h0,u);
+    const i0=Math.floor((JX-hw)/cw),i1=Math.floor((JX+hw)/cw);
+    for(let i=i0;i<=i1;i++){let a=mul3(plk,(.8+.3*hash2(i,j*3))*(j%2?1:.82));
+      if(wx.cover>.2)a=mix3(a,[.86,.9,.98],wx.cover*.85);
+      const c=[a[0]*L1[0],a[1]*L1[1],a[2]*L1[2]];
+      put(i,j,c,i===i0?STROKE[1]:i===i1?STROKE[3]:GI(j%2?'=':'-'))}
+    // its shadow on the water to either side
+    for(const i of[i0-1,i1+1])if(i>=0&&i<cols){const k=j*cols+i;if(lay[k]===2){col[k*3]*=.55;col[k*3+1]*=.55;col[k*3+2]*=.6}}}
+  // mooring posts at the far end
+  const pl=Math.floor((JX-h1)/cw),pr=Math.floor((JX+h1)/cw),postC=mul3([.30,.22,.15],1);
+  for(const i of[pl,pr])for(let q=1;q<=1;q++)put(i,j0-q,[postC[0]*L1[0],postC[1]*L1[1],postC[2]*L1[2]],STROKE[2]);
+  // a lantern on the right post after dark, with its trembling reflection
+  if(sunAlt<-3){put(pr,j0-3,[1.7,1.05,.45],GI('*'));
+    for(let q=0;q<4;q++){const i=pr+1+Math.round(Math.sin(t*2.3+q*1.7)*.6*(.4+w)),j=j0+q;if(i<0||i>=cols||j>=rows)continue;const k=j*cols+i;
+      if(lay[k]===2){const f=.9-q*.18;col[k*3]=1.2*f;col[k*3+1]=.72*f;col[k*3+2]=.3*f;fix[k]=GI(q%2?'-':'~')}}}
+  // the gozzo: blue gunwale, white planked hull, rocking on the ripples
+  const bw=Math.max(9,Math.round(.11*sc/cw)),drift=Math.round(Math.sin(t*.31)*(.6+w)),rock=Math.sin(t*1.5)*(.25+w*.8);
+  const bi=pr+2+drift,bj=Math.floor((y1+.006)/ch);
+  const bl=[.22,.42,.78],hw=[.92,.90,.84],keel=[.62,.24,.18],L=L1,C=a=>[a[0]*L[0],a[1]*L[1],a[2]*L[2]];
+  for(let q=0;q<bw;q++){const i=bi+q,end=q===0||q===bw-1;
+    put(i,bj,C(bl),end?GI((q===0)===(rock>.15)?"'":'.'):GI('_'));                          // blue gunwale
+    put(i,bj+1,C(hw),q===0?STROKE[3]:q===bw-1?STROKE[1]:GI('='));                            // white planking
+    if(q>0&&q<bw-1)put(i,bj+2,C(keel),q===1?STROKE[3]:q===bw-2?STROKE[1]:GI('_'),0);        // red waterline, tapering to bow and stern
+    const ri=i+Math.round(Math.sin(t*2+q*.5)*.7),rk=(bj+3)*cols+ri;
+    if(q>1&&q<bw-2&&ri>=0&&ri<cols&&bj+3<rows&&lay[rk]===2){col[rk*3]=hw[0]*L[0]*.45;col[rk*3+1]=hw[1]*L[1]*.48;col[rk*3+2]=hw[2]*L[2]*.55;fix[rk]=GI('~')}}
+  // a rope from the post to the bow
+  if(bi-pr>1)put(pr+1,bj,[.62,.52,.36].map((v,z)=>v*L1[z]),GI('~'));
+}
+function reeds(t,w,wd,p,L1,ch){
+  const c=stops(REED,p);
+  for(let i=0;i<cols;i++){const X=colX[i];if(Math.abs(X-Xt)<.17||(X>JX-.09&&X<JX+.2)||vnoise(i*.22,7.3)<.58||hash2(i,555)>.72)continue;
+    const jg=Math.ceil(gndY[i]/ch-.5),hgt=2+Math.floor(hash2(i,556)*4),lean=w*(.6+.4*Math.sin(t*1.4+i*.37))>.3;
+    for(let q=1;q<=hgt;q++){const j=jg-q+1;if(j<0||j>=rows)break;const k=j*cols+i,o=k*3,sh=.7+.3*q/hgt;
+      fix[k]=q===hgt&&hash2(i,557)<.5?GI("'"):lean&&q>1?STROKE[wd>0?1:3]:STROKE[2];
+      col[o]=c[0]*L1[0]*sh;col[o+1]=c[1]*L1[1]*sh;col[o+2]=c[2]*L1[2]*sh;lay[k]=0;dk[k]=1}}}
+function ridgeChar(arr,i){const a=arr[Math.max(0,i-1)],b=arr[Math.min(cols-1,i+1)],dx=2*cwd/unit,s=-(b-a)/dx;
+  return s>.85?STROKE[1]:s<-.85?STROKE[3]:STROKE[0]}
+
+function drawTree(p,t,w,wd,L1,L0,sunC,sunSide,wx,ch,cw){
+  const k=treeK,bx=Xt*unit,by=(groundAt(Xt)+.012)*unit,th=tree.h*k;
+  const sw=(x,y)=>{const hh=clamp(-y/tree.h),a=w*(.012+.03*windNow)*hh**1.8;
+    return[x*k*unit+bx+wd*a*unit*(.62+.38*Math.sin(t*1.15+x*3+hh*2))+w*.004*hh*Math.sin(t*2.7+y*9)*unit,y*k*unit+by]};
+  const cellPx=(cwd+chd)*.5;
+  // branches
+  for(const s of tree.segs){
+    const [x0,y0]=sw(s[0],s[1]),[x1,y1]=sw(s[2],s[3]),r0=s[4]*k*unit,r1=s[5]*k*unit;
+    const dxs=x1-x0,dys=y1-y0,l2=dxs*dxs+dys*dys||1,rmax=Math.max(r0,r1)+cellPx;
+    let ang=Math.atan2(-dys,dxs)/D2R;ang=(ang+180)%180;const sc=STROKE[ang<22.5||ang>=157.5?0:ang<67.5?1:ang<112.5?2:3];
+    const i0=Math.max(0,Math.floor((Math.min(x0,x1)-rmax)/cwd)),i1=Math.min(cols-1,Math.ceil((Math.max(x0,x1)+rmax)/cwd));
+    const j0=Math.max(0,Math.floor((Math.min(y0,y1)-rmax)/chd)),j1=Math.min(rows-1,Math.ceil((Math.max(y0,y1)+rmax)/chd));
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      const px=(i+.5)*cwd,py=(j+.5)*chd,u=clamp(((px-x0)*dxs+(py-y0)*dys)/l2),qx=x0+dxs*u,qy=y0+dys*u;
+      const ex=px-qx,ey=py-qy,d=Math.hypot(ex,ey),r=mix(r0,r1,u);
+      const thin=r<cwd*.45,c=thin?(d<cellPx*.42?.55+.45*r/(cwd*.45):0):clamp((r-d)/cellPx+.5);
+      if(c<=0)continue;const kk=j*cols+i;if(c<=cov[kk])continue;cov[kk]=c;
+      // bark: lit on the sun side, spiral furrows of an old chestnut
+      const side=(ex*(-dys)+ey*dxs)/Math.sqrt(l2)/(r||1);
+      const furrow=.78+.22*Math.sin(side*7+u*Math.sqrt(l2)/cwd*.9+s[6]);
+      const lf=clamp(.35+.65*(side*-sunSide*.5+.5))*furrow,alb=[.36,.24,.16];
+      const o=kk*3,L=add3(mul3(sub3(L1,L0),lf),L0);
+      col[o]=alb[0]*L[0]*c+col[o]*(1-c);col[o+1]=alb[1]*L[1]*c+col[o+1]*(1-c);col[o+2]=alb[2]*L[2]*c+col[o+2]*(1-c);
+      if(wx.cover>.3&&side*-1>.3&&s[6]>0){col[o]+=.25*wx.cover;col[o+1]+=.27*wx.cover;col[o+2]+=.3*wx.cover}
+      fix[kk]=thin||(r-d)<cwd*.85?sc:-1;dk[kk]=1.05}
+  }
+  // leaf clusters
+  const alive=crownAmt(p),spring=p<2,cat=p>1.1&&p<1.4?Math.sin((p-1.1)/.3*Math.PI):0,trans=.62*(1-.6*smooth((wx.cloud-.5)/.4));
+  for(const c of tree.clus){
+    if(alive<=c.thr)continue;
+    const life=clamp((alive-c.thr)*5),ft=2.3+c.thr*.8,cph=spring?0:clamp((p-1.95)/(ft-1.95)+c.cj);
+    let lc=stops(LEAF,cph);if(spring&&p<.75)lc=mix3(FRESH,lc,smooth((p-.3)/.45));
+    const fl=w*.0035*unit;let [cx,cy]=sw(c.x,c.y);cx+=fl*Math.sin(t*4.7+c.sd)*wd;cy+=fl*.6*Math.cos(t*3.9+c.sd);
+    const rp=c.r*k*unit*(spring?.45+.55*life:.6+.4*life);
+    const i0=Math.max(0,Math.floor((cx-rp)/cwd)),i1=Math.min(cols-1,Math.ceil((cx+rp)/cwd)),j0=Math.max(0,Math.floor((cy-rp)/chd)),j1=Math.min(rows-1,Math.ceil((cy+rp)/chd));
+    const base=clamp(.22+.32*(-c.vy*.5+.5)+.30*(c.vx*sunSide*.5+.5))*(.55+.45*c.rr);
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      const dx=((i+.5)*cwd-cx)/rp,dy=((j+.5)*chd-cy)/rp,d=Math.hypot(dx,dy);if(d>1)continue;
+      const nz=vnoise(i*.62+c.sd,j*.85+c.sd*.7);if(nz<.2+.42*(1-life)+d*.34)continue;
+      const kk=j*cols+i,o=kk*3;
+      const lf=clamp(base+.22*(-dy*.5+.5)-.1);
+      let a=lc;if(cat>0&&hash2(i,j+31)<.22*cat)a=CATKIN;
+      const jit=1.05+.35*hash2(i+c.sd,j);
+      const tr=trans*(.35+.65*c.rr)*(.6+.4*nz);   // backlit leaves glow: we look south, into the light
+      col[o]=a[0]*jit*(mix(L0[0],L1[0],lf)+sunC[0]*tr);col[o+1]=a[1]*jit*(mix(L0[1],L1[1],lf)+sunC[1]*tr*.92);col[o+2]=a[2]*jit*(mix(L0[2],L1[2],lf)+sunC[2]*tr*.6);
+      if(wx.cover>.4&&dy<-.3){col[o]=mix(col[o],.86*L1[0],.5);col[o+1]=mix(col[o+1],.9*L1[1],.5);col[o+2]=mix(col[o+2],.98*L1[2],.5)}
+      fix[kk]=-1;dk[kk]=1.1;cov[kk]=1}
+  }
+}
+const sub3=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+
+function stepParticles(dt,p,t,w,wd,gust,wx,L1,ch,cw,sunAlt){
+  const alive=crownAmt(p),R=Math.random;
+  // falling leaves
+  let rate=fallRate(p)*(.6+gust*3.2)*2.6*MOTION*(alive>.02?1:0);
+  if(alive>.02&&p<2&&p>1.7)rate+=.15; // a stray one in late summer
+  acc+=rate*dt;
+  while(acc>=1){acc-=1;const live=tree.clus.filter(c=>alive>c.thr);if(!live.length)break;
+    const c=live[Math.floor(R()*live.length)],ft=2.3+c.thr*.8,cph=clamp((p-1.95)/(ft-1.95)+c.cj);
+    const X=Xt+c.x*treeK+(R()-.5)*c.r*treeK,Y=groundAt(Xt)+.012+c.y*treeK+(R()-.5)*c.r*treeK;
+    particles.push({k:'leaf',x:X,y:Y,ph:R()*TAU,sp:R()*4,c:stops(LEAF,cph),land:R()<.4?groundAt(X)-.005-R()*.07:groundAt(X)+.01+R()*.17,vy:.03+R()*.018})}
+  // snow
+  if(wx.snowing){const sr=90*(.5+.5*wx.cloud)*MOTION;let m=sr*dt;while(m>0){if(R()<m)particles.push({k:'snow',x:R()*(A+.4)-.2,y:-.02,ph:R()*TAU,vy:.05+R()*.05,c:[.9,.94,1],land:.55+R()*.5});m-=1}}
+  // rain
+  if(wx.rainI>0){let m=520*wx.rainI*MOTION*dt;while(m>0){if(R()<m)particles.push({k:'rain',x:R()*(A+.6)-.3,y:-.02-R()*.1,vx:wd*w*.45+(R()-.5)*.03,vy:1.2+R()*.5,land:.45+R()*.6});m-=1}}
+  // fireflies on summer nights
+  const ff=p>.85&&p<1.55&&sunAlt<-5,nf=particles.reduce((s,q)=>s+(q.k==='fly'),0);
+  if(ff&&nf<22)particles.push({k:'fly',x:R()*A,y:.62+R()*.32,ph:R()*TAU,vx:0,vy:0,c:[.78,1,.36]});
+  for(let q=particles.length-1;q>=0;q--){const P=particles[q];
+    if(P.k==='leaf'){P.x+=(wd*w*.075*(.5+gust)+.022*Math.sin(t*1.7+P.ph))*dt;P.y+=(P.vy+.012*Math.sin(t*2.3+P.ph*3))*dt;P.sp+=dt*(1.6+4*w);
+      if(P.y>=P.land){const i=Math.floor(P.x/cw),j=Math.floor(P.y/ch);
+        if(i>=0&&i<cols&&j>=0&&j<rows&&lay[j*cols+i]===2){P.k='float';P.life=40+R()*50;continue}
+        if(i>=0&&i<cols&&j>=0&&j<rows){const k=(j*cols+i)*4;landed[k]=P.c[0]*L1[0];landed[k+1]=P.c[1]*L1[1];landed[k+2]=P.c[2]*L1[2];landed[k+3]=1}particles.splice(q,1);continue}}
+    else if(P.k==='snow'){P.x+=(wd*w*.05+.012*Math.sin(t*1.3+P.ph))*dt;P.y+=P.vy*dt;if(P.y>P.land){particles.splice(q,1);continue}}
+    else if(P.k==='rain'){P.x+=P.vx*dt;P.y+=P.vy*dt;if(P.y>P.land){particles.splice(q,1);continue}}
+    else if(P.k==='float'){P.x+=(wd*w*.012+.004*Math.sin(t*.7+P.ph))*dt;P.life-=dt;if(P.life<0){particles.splice(q,1);continue}}
+    else{P.vx+=(Math.random()-.5)*.02*dt*60;P.vy+=(Math.random()-.5)*.02*dt*60;P.vx*=.96;P.vy*=.96;P.x+=P.vx*dt*.05;P.y+=P.vy*dt*.05;if(!ff&&Math.random()<dt*.3){particles.splice(q,1);continue}}
+    if(P.x<-.3||P.x>A+.3){particles.splice(q,1);continue}
+    const i=Math.floor(P.x/cw),j=Math.floor(P.y/ch);if(i<0||i>=cols||j<0||j>=rows)continue;const k=j*cols+i,o=k*3;
+    if(P.k==='leaf'){const a=((P.sp%4)+4)%4;fix[k]=STROKE[Math.floor(a)];const b=1.25;col[o]=P.c[0]*L1[0]*b+.04;col[o+1]=P.c[1]*L1[1]*b+.03;col[o+2]=P.c[2]*L1[2]*b}
+    else if(P.k==='float'){if(lay[k]!==2)continue;fix[k]=GI('-');const b=.95*clamp(P.life/8);col[o]=P.c[0]*L1[0]*b;col[o+1]=P.c[1]*L1[1]*b;col[o+2]=P.c[2]*L1[2]*b}
+    else if(P.k==='rain'){const sc=Math.abs(P.vx)<.12?STROKE[2]:P.vx>0?STROKE[3]:STROKE[1],b=.4+.5*clamp(L1[1]*1.4);
+      fix[k]=sc;col[o]=.62*b+.03;col[o+1]=.70*b+.03;col[o+2]=.84*b+.05;
+      if(j>0){const u=k-cols,uo=u*3;fix[u]=sc;col[uo]=.4*b;col[uo+1]=.46*b;col[uo+2]=.56*b}}   // a two-cell streak
+    else if(P.k==='snow'){fix[k]=GI(P.ph>3?'*':P.ph>1.5?'+':'.');const b=1.1+.5*clamp(L1[1]);col[o]=P.c[0]*b;col[o+1]=P.c[1]*b;col[o+2]=P.c[2]*b}
+    else{const b=Math.max(0,Math.sin(t*1.4+P.ph))**6*1.6;if(b<.05)continue;fix[k]=GI('*');col[o]=P.c[0]*b;col[o+1]=P.c[1]*b;col[o+2]=P.c[2]*b}}
+  // landed leaves slowly settle into the grass
+  const f=Math.exp(-dt/420);for(let k=3;k<landed.length;k+=4)if(landed[k]>0)landed[k]*=f;
+}
+
+// ───────────────────────── cells → glyphs → pixels
+function paint(){
+  const d=img.data,bd=bimg.data;
+  for(let j=0,k=0;j<rows;j++)for(let i=0;i<cols;i++,k++){
+    const o=k*3,r=col[o]*EXPO,g=col[o+1]*EXPO,b=col[o+2]*EXPO,q=k*4,mx=Math.max(r,g,b,1e-4);
+    const L=(.299*r+.587*g+.114*b)*dk[k];
+    // only very bright glyphs (stars, glints, lamps) sit on a dark ground
+    const bk=fix[k]>=0&&mx>.9?26:lay[k]===2?72:dk[k]<1?100:42;bd[q]=Math.min(70,r*bk);bd[q+1]=Math.min(70,g*bk);bd[q+2]=Math.min(80,b*bk);bd[q+3]=255;
+    let gi=fix[k];
+    if(gi<0){let lev=Math.floor(clamp(L*.9)**.8*63+dith[k]);if(dk[k]>=1&&lev<3)lev=3;if(lev>63)lev=63;
+      if(lev<1){d[q+3]=0;if(prevG[k]!==-1){mctx.clearRect(i*cwd,j*chd,cwd,chd);prevG[k]=-1}continue}gi=lay[k]===2?lutWater[lev][hc[k]%2]:dk[k]<1?lutSky[lev][hc[k]%2]:lut[lev][hc[k]]}
+    const gain=Math.min(1/mx,8)*(.42+.58*Math.sqrt(Math.min(mx,1)))*(mx>1?mx:1)*255;
+    d[q]=Math.min(255,r*gain);d[q+1]=Math.min(255,g*gain);d[q+2]=Math.min(255,b*gain);d[q+3]=255;
+    if(gi!==prevG[k]){mctx.clearRect(i*cwd,j*chd,cwd,chd);mctx.drawImage(atlas,gi*cwd,0,cwd,chd,i*cwd,j*chd,cwd,chd);prevG[k]=gi}}
+  cctx.putImageData(img,0,0);bctx.putImageData(bimg,0,0);
+  gctx.globalCompositeOperation='source-over';gctx.clearRect(0,0,gcv.width,gcv.height);gctx.drawImage(mcv,0,0);
+  gctx.globalCompositeOperation='source-in';gctx.imageSmoothingEnabled=false;gctx.drawImage(ccv,0,0,gcv.width,gcv.height);
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(bcv,0,0,cv.width,cv.height);ctx.drawImage(gcv,0,0);
+  // double glow
+  s1x.clearRect(0,0,s1.width,s1.height);s1x.filter='blur(2px)';s1x.drawImage(gcv,0,0,s1.width,s1.height);s1x.filter='none';
+  s2x.clearRect(0,0,s2.width,s2.height);s2x.filter='blur(2px)';s2x.drawImage(s1,0,0,s2.width,s2.height);s2x.filter='none';
+  ctx.imageSmoothingEnabled=true;ctx.globalCompositeOperation='lighter';
+  ctx.globalAlpha=.42;ctx.drawImage(s1,0,0,cv.width,cv.height);ctx.globalAlpha=.30;ctx.drawImage(s2,0,0,cv.width,cv.height);
+  ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+}
+
+// ───────────────────────── HUD + panel
+const hud=document.getElementById('hud'),st=document.getElementById('st'),panel=document.getElementById('panel'),dtIn=document.getElementById('dt');
+const SN=['primavera','estate','autunno','inverno'];
+function seasonName(p){const i=Math.floor(p)%4,f=p-Math.floor(p),fem=i<2;return(f<.33?'inizio ':f<.66?(fem?'piena ':'pieno '):(fem?'tarda ':'tardo '))+SN[i]}
+function updHud(s){
+  const d=new Date(s.clock),when=d.toLocaleString('it-IT',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  const fly=particles.reduce((a,q)=>a+(q.k==='leaf'),0);
+  const bits=[LOCK?LOCK+' (fissa)':seasonName(s.p),when,'chioma '+Math.round(leafShare*100)+'%','in volo '+fly,'vento '+(windNow*8).toFixed(1)+' m/s'];
+  if(glintN>0)bits.push('luccichii '+glintN);
+  const evn=[EV.storni&&'storni',EV.meteora&&'stella cadente',EV.arcobaleno&&'arcobaleno',EV.airone&&'airone',EV.vela&&'una vela',EV.fumo&&'fumo dai camini'].filter(Boolean);bits.push(...evn);
+  if(s.wx.rainI>0)bits.push('pioggia');else if(s.wx.snowing)bits.push('neve');else if(s.sun.alt<-6&&s.moon.alt>0)bits.push('luna '+Math.round(s.moon.illum*100)+'%');
+  st.textContent=innerWidth<560?[bits.slice(0,2),[bits[2],bits[4]],[bits[3],...bits.slice(5)]].map(l=>l.join(' · ')).join('\n'):bits.join('   ');
+  if(sim.mode!=='real'&&document.activeElement!==dtIn)dtIn.value=localInput(s.tl);
+}
+const localInput=ms=>{const d=new Date(ms),z=v=>String(v).padStart(2,'0');return`${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`};
+function syncPanel(){for(const b of document.querySelectorAll('#speeds button'))b.setAttribute('aria-pressed',b.dataset.m===sim.mode);
+  for(const b of document.querySelectorAll('#seasonsel button'))b.setAttribute('aria-pressed',b.dataset.s===(LOCK||''));dtIn.value=localInput(simTimes().tl)}
+function togglePanel(open){panel.hidden=open===undefined?!panel.hidden:!open;hud.setAttribute('aria-expanded',!panel.hidden);if(!panel.hidden){syncPanel();ondaUi()}}
+hud.addEventListener('click',()=>togglePanel());
+document.getElementById('speeds').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;setTime(simTimes().tl,b.dataset.m)});
+document.getElementById('seasonsel').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setLock(b.dataset.s)});
+document.getElementById('now').addEventListener('click',()=>setTime(Date.now(),'real'));
+dtIn.addEventListener('change',()=>{const v=Date.parse(dtIn.value);if(!isNaN(v))setTime(v,sim.mode)});
+document.getElementById('hide').addEventListener('click',()=>{hud.classList.add('off');snd.classList.add('off');togglePanel(false)});
+cv.addEventListener('click',()=>{if(hud.classList.contains('off')){hud.classList.remove('off');snd.classList.remove('off')}else if(!panel.hidden)togglePanel(false)});
+const snd=document.getElementById('snd');
+function sndUi(){const o=SUONO.isOn();snd.setAttribute('aria-pressed',o);snd.textContent=o?'♪ in onda':'♪ ascolta'}
+snd.addEventListener('click',async()=>{try{await SUONO.toggle()}catch(e){}sndUi();ondaUi()});
+function ondaUi(){const c=SUONO.chapterNow();document.getElementById('onda').textContent=`In onda insieme a lunazione: ${c.key} ${c.mode}, accordo ${c.chord}.${SUONO.isOn()?'':' Tocca ♪ ascolta per sentirla.'}`}
+setInterval(()=>{if(!panel.hidden)ondaUi()},4000);
+/* on the hosted site: install on the phone, listen offline */
+if(/github\.io$/.test(location.hostname)){
+  [['manifest','manifest.webmanifest'],['apple-touch-icon','icon-180.png']].forEach(([rel,href])=>{const l=document.createElement('link');l.rel=rel;l.href=href;document.head.appendChild(l)});
+  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}
+addEventListener('keydown',e=>{if(e.target===dtIn)return;const k=e.key.toLowerCase();
+  if(k==='t')togglePanel();else if(k==='h'){hud.classList.toggle('off');snd.classList.toggle('off')}else if(k==='s')snd.click();else if(k==='escape')togglePanel(false)});
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(layout,150)});
+
+// ───────────────────────── loop (30 fps, adaptive grain)
+let last=performance.now(),slow=0,lastState=null;const perf={s:0,p:0};
+function frame(now){
+  requestAnimationFrame(frame);
+  if(now-last<32)return;const dt=Math.min(.1,(now-last)/1000);last=now;tReal+=dt;
+  const t0=performance.now();lastState=scene(dt);const t1=performance.now();paint();const cost=performance.now()-t0;perf.s=perf.s*.9+(t1-t0)*.1;perf.p=perf.p*.9+(cost-(t1-t0))*.1;
+  slow=cost>30?slow+1:Math.max(0,slow-1);
+  if(slow>45&&cellScale<1.6&&!window.__noAdapt){cellScale+=.15;slow=0;layout()}
+  if(now-lastHud>500){lastHud=now;updHud(lastState)}
+}
+window.__castagno={hash2,dayIdx,weather,seasonP,setTime,state:()=>lastState,cells:()=>({cols,rows,cwd,chd,ms:perf})};
+
+tree=buildTree(1789);
+const fontReady=Promise.race([document.fonts.load(`500 20px "JetBrains Mono"`),new Promise(r=>setTimeout(r,1800))]);
+fontReady.then(()=>{if(!document.fonts.check(`500 20px "JetBrains Mono"`))FONT='ui-monospace,Menlo,Consolas,monospace';
+  measureDensities();layout();syncPanel();requestAnimationFrame(frame)});
+}
+</script>
+</body>
+</html>
