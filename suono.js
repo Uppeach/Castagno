@@ -78,8 +78,9 @@ var SUONO = (() => {
 
   /* ── AUDIO GRAPH */
   let ctx = null, on = false, off = 0, timer = null, lastTo = 0, natLast = 0;
-  let master, musicBus, natBus, revIn, noise, nat = null;
+  let master, musicBus, natBus, revIn, musicWet, natWet, noise, nat = null;
   const A = w => w - off;
+  const LEV = { music: 0.9, nat: 1.0, bed: 0.3 };   // music on top; creatures below it; the continuous hiss of wind, water and rain well below
   const SLOT = {};   // nome → AudioBuffer: un foley che sostituisce uno strato sintetico (vento, lago, pioggia, cicale)
   function build() {
     const sr = ctx.sampleRate, R = S.rng(20261201);
@@ -99,8 +100,8 @@ var SUONO = (() => {
     master.connect(tone); tone.connect(comp); comp.connect(lim); lim.connect(ctx.destination);
     const rev = ctx.createConvolver(); rev.buffer = ir; revIn = G(1); const revOut = G(0.85);
     revIn.connect(rev); rev.connect(revOut); revOut.connect(master);
-    musicBus = G(0.9); musicBus.connect(master);
-    natBus = G(0.8); natBus.connect(master);
+    musicBus = G(LEV.music); musicBus.connect(master); musicWet = G(LEV.music); musicWet.connect(revIn);
+    natBus = G(LEV.nat); natBus.connect(master); natWet = G(LEV.nat); natWet.connect(revIn);   // each layer's reverb send follows its own level
     /* two long echoes, left and right, for the far piano */
     const dly = G(0.22); musicBus.connect(dly);
     [[1.73, -0.7], [2.61, 0.7]].forEach(([t, p]) => {
@@ -115,7 +116,7 @@ var SUONO = (() => {
   const O = (type, f) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; return o; };
   const PAN = p => { const n = ctx.createStereoPanner(); n.pan.value = clamp(p, -1, 1); return n; };
   /* a sound placed in the valley: dry share, reverb share */
-  function place(node, pan, dry, wet, bus) { const pn = PAN(pan), d = G(dry), w = G(wet); node.connect(pn); pn.connect(d); pn.connect(w); d.connect(bus || natBus); w.connect(revIn); }
+  function place(node, pan, dry, wet, bus) { const pn = PAN(pan), d = G(dry), w = G(wet); node.connect(pn); pn.connect(d); pn.connect(w); d.connect(bus || natBus); w.connect(natWet); }
 
   /* ── MUSIC VOICES */
   function piano(t0, f, w, pan, dec) {           // a felt piano heard across the water: dark, slow, a breath of hammer
@@ -125,7 +126,7 @@ var SUONO = (() => {
     env.gain.setValueAtTime(0, t0); env.gain.linearRampToValueAtTime(0.11 * w, t0 + 0.012); env.gain.setTargetAtTime(0, t0 + 0.02, dec / 4.2);
     const hs = ctx.createBufferSource(), hl = F('lowpass', 1300), hg = G(0.012 * w);
     hg.gain.setTargetAtTime(0, t0, 0.01); hs.buffer = noise; hs.connect(hl); hl.connect(hg); hg.connect(env); hs.start(t0, frac(f) * 4, 0.06);
-    const pn = PAN(pan), dry = G(0.45), wet = G(0.9); env.connect(pn); pn.connect(dry); pn.connect(wet); dry.connect(musicBus); wet.connect(revIn);
+    const pn = PAN(pan), dry = G(0.45), wet = G(0.9); env.connect(pn); pn.connect(dry); pn.connect(wet); dry.connect(musicBus); wet.connect(musicWet);
   }
   function canna(t0, f, w, pan, att, hold, rel, lvl) {   // a reed pipe made of breath: a soft tone inside its own wind
     const env = G(0), x = O('triangle', f), h2 = O('sine', f * 2), h2g = G(0.12), og = G(0.55), nz = ctx.createBufferSource(), bp = F('bandpass', f, 12), ng = G(1.6), lp = F('lowpass', Math.min(f * 3.2, 3200), 0.5);
@@ -136,14 +137,14 @@ var SUONO = (() => {
     const pk = (lvl || 0.07) * w, end = t0 + att + hold + rel * 2.6;
     env.gain.setValueAtTime(0, t0); env.gain.linearRampToValueAtTime(pk, t0 + att); env.gain.setValueAtTime(pk, t0 + att + hold); env.gain.setTargetAtTime(0, t0 + att + hold, rel / 3);
     [x, h2, vib].forEach(o => { o.start(t0); o.stop(end); }); nz.start(t0, frac(f * 0.37) * 5); nz.stop(end);
-    const pn = PAN(pan), dry = G(0.5), wet = G(0.8); env.connect(pn); pn.connect(dry); pn.connect(wet); dry.connect(musicBus); wet.connect(revIn);
+    const pn = PAN(pan), dry = G(0.5), wet = G(0.8); env.connect(pn); pn.connect(dry); pn.connect(wet); dry.connect(musicBus); wet.connect(musicWet);
   }
   function glass(t0, f, w, pan) {                // a struck glass: for falling stars
     const car = O('sine', f), md = O('sine', f * 3.5), mg = G(f * 1.4), env = G(0);
     mg.gain.setValueAtTime(f * 1.4, t0); mg.gain.setTargetAtTime(f * 0.03, t0, 0.5); md.connect(mg); mg.connect(car.frequency); car.connect(env);
     env.gain.setValueAtTime(0, t0); env.gain.linearRampToValueAtTime(0.05 * w, t0 + 0.006); env.gain.setTargetAtTime(0, t0 + 0.01, 1.4);
     [car, md].forEach(o => { o.start(t0); o.stop(t0 + 7); });
-    const pn = PAN(pan), dry = G(0.4), wet = G(1); env.connect(pn); pn.connect(dry); pn.connect(wet); dry.connect(musicBus); wet.connect(revIn);
+    const pn = PAN(pan), dry = G(0.4), wet = G(1); env.connect(pn); pn.connect(dry); pn.connect(wet); dry.connect(musicBus); wet.connect(musicWet);
   }
 
   /* ── NATURE: continuous beds steered by the scene */
@@ -162,14 +163,14 @@ var SUONO = (() => {
   }
   const tgt = (p, v, tc) => p.setTargetAtTime(v, ctx.currentTime, tc || 0.6);
   function natureUpdate(sc) {
-    const w = sc.w, g = sc.gust, muff = 1 - 0.35 * sc.cover, quiet = sc.ev && sc.ev.storni ? 0.8 : 1;
-    tgt(nat.wbp.frequency, 280 + 520 * w + 260 * g, 1.2); tgt(nat.wg.gain, (0.012 + 0.11 * Math.pow(w, 1.5) * (0.6 + 0.8 * g)) * muff * quiet, 0.9);
-    tgt(nat.wbp2.frequency, 180 + 220 * w, 2); tgt(nat.wg2.gain, (0.01 + 0.05 * w) * muff, 2);
-    tgt(nat.lg.gain, (0.004 + 0.05 * w * (0.25 + sc.leaf) * (0.4 + g)) * (1 - 0.6 * sc.cover), 0.4);
-    const lap = 0.012 + 0.03 * w + 0.02 * sc.rainI; tgt(nat.wag.gain, lap, 1.5); tgt(nat.la.gain, lap * 0.6, 1.5); tgt(nat.lb.gain, lap * 0.35, 1.5);
-    tgt(nat.rg.gain, 0.07 * sc.rainI, 1.5);
+    const B = LEV.bed, w = sc.w, g = sc.gust, muff = 1 - 0.35 * sc.cover, quiet = sc.ev && sc.ev.storni ? 0.8 : 1;
+    tgt(nat.wbp.frequency, 280 + 520 * w + 260 * g, 1.2); tgt(nat.wg.gain, B * (0.012 + 0.11 * Math.pow(w, 1.5) * (0.6 + 0.8 * g)) * muff * quiet, 0.9);
+    tgt(nat.wbp2.frequency, 180 + 220 * w, 2); tgt(nat.wg2.gain, B * (0.01 + 0.05 * w) * muff, 2);
+    tgt(nat.lg.gain, B * (0.004 + 0.05 * w * (0.25 + sc.leaf) * (0.4 + g)) * (1 - 0.6 * sc.cover), 0.4);
+    const lap = B * (0.012 + 0.03 * w + 0.02 * sc.rainI); tgt(nat.wag.gain, lap, 1.5); tgt(nat.la.gain, lap * 0.6, 1.5); tgt(nat.lb.gain, lap * 0.35, 1.5);
+    tgt(nat.rg.gain, B * 0.05 * sc.rainI, 1.5);
     const cicada = sc.p > 1.1 && sc.p < 1.85 && sc.alt > 18 && sc.rainI < 0.05 ? (0.5 + 0.5 * Math.sin(realNow() * 0.11)) * 0.03 * clamp((sc.alt - 18) / 10, 0, 1) : 0;
-    tgt(nat.cg.gain, cicada * 0.4, 2); tgt(nat.camg.gain, cicada, 2);
+    tgt(nat.cg.gain, B * cicada * 0.4, 2); tgt(nat.camg.gain, B * cicada, 2);
   }
 
   /* transient creatures, from a hashed clock so every listener hears the same ones */
@@ -199,7 +200,7 @@ var SUONO = (() => {
     place(out, pan, 0.25, 1);
   }
   function drop(t0, pan) { const f = 1600 + Math.random() * 2400, o = O('sine', f), e = G(0); o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * 1.5, t0 + 0.05);
-    e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(0.02, t0 + 0.003); e.gain.setTargetAtTime(0, t0 + 0.006, 0.02); o.connect(e); place(e, pan, 0.8, 0.15); o.start(t0); o.stop(t0 + 0.2); }
+    e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(0.02 * LEV.bed * 1.6, t0 + 0.003); e.gain.setTargetAtTime(0, t0 + 0.006, 0.02); o.connect(e); place(e, pan, 0.8, 0.15); o.start(t0); o.stop(t0 + 0.2); }
   function wings(t0, pan, lvl) { const s = ctx.createBufferSource(), bp = F('bandpass', 900, 0.6), e = G(0); s.buffer = noise; s.connect(bp); bp.connect(e); place(e, pan, 0.7, 0.4);
     bp.frequency.setValueAtTime(600, t0); bp.frequency.linearRampToValueAtTime(1500, t0 + 1.5); e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(lvl, t0 + 0.9); e.gain.linearRampToValueAtTime(0, t0 + 3);
     s.start(t0, Math.random() * 3); s.stop(t0 + 3.2); }
@@ -266,7 +267,7 @@ var SUONO = (() => {
     if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); build(); }
     if (ctx.state !== 'running') await ctx.resume();
     off = realNow() - ctx.currentTime; lastTo = realNow() + 0.5; natLast = 0; on = true;
-    master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(master.gain.value, ctx.currentTime); master.gain.linearRampToValueAtTime(0.85, ctx.currentTime + 4);
+    master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(master.gain.value, ctx.currentTime); master.gain.linearRampToValueAtTime(1, ctx.currentTime + 4);
     tick(); timer = setInterval(tick, 250);
   }
   function stop() {
@@ -276,8 +277,8 @@ var SUONO = (() => {
   }
   /* render a stretch offline, with a fixed scene: for tests and previews without a speaker */
   async function renderOffline(w0, secs, sc) {
-    const saved = [ctx, on, off, master, musicBus, natBus, revIn, noise, nat], sr = 44100;
-    ctx = new OfflineAudioContext(2, sr * secs, sr); build(); off = w0; master.gain.value = 0.85;
+    const saved = [ctx, on, off, master, musicBus, natBus, revIn, musicWet, natWet, noise, nat], sr = 44100;
+    ctx = new OfflineAudioContext(2, sr * secs, sr); build(); off = w0; master.gain.value = 1;
     notesIn(w0, w0 + secs).forEach(ev => { const f = mtof(ev.midi), t0 = Math.max(0.02, A(ev.t));
       if (ev.L.timbre === 'piano') piano(t0, f, ev.w, ev.L.pan, ev.L.dec); else canna(t0, f, ev.w, ev.L.pan, ev.L.att, ev.L.hold, ev.L.rel); });
     chordsIn(w0 - 110, w0 + secs).forEach(c => { const t0 = Math.max(0.02, A(c.t)), len = Math.max(20, c.end - Math.max(c.t, w0));
@@ -294,10 +295,10 @@ var SUONO = (() => {
     }
     if (sc.bells) ring(2, 60 + S.chapter(Math.floor(w0 / CH)).sig, 10);
     const buf = await ctx.startRendering();
-    [ctx, on, off, master, musicBus, natBus, revIn, noise, nat] = saved;
+    [ctx, on, off, master, musicBus, natBus, revIn, musicWet, natWet, noise, nat] = saved;
     return buf;
   }
   /* render a stretch of the music offline (tests, and to check the sound without a speaker) */
   function chapterNow() { const t = realNow(), k = Math.floor(t / CH), c = S.chapter(k); return { k, key: c.key, mode: c.mode, chord: S.chordAt(k, t).roman, tapes: tapes(k).map(L => L.timbre + ' ' + L.P + 's') }; }
-  return { start, stop, toggle: () => (on ? stop() : start()), isOn: () => on, chapterNow, notesIn, renderOffline, SLOT };
+  return { start, stop, toggle: () => (on ? stop() : start()), isOn: () => on, chapterNow, notesIn, renderOffline, SLOT, LEV };
 })();
