@@ -717,6 +717,7 @@ cv.addEventListener('click',()=>{if(hud.classList.contains('off')){hud.classList
 const snd=document.getElementById('snd');
 function sndUi(){const o=SUONO.isOn();snd.setAttribute('aria-pressed',o);snd.textContent=o?'♪ in onda':'♪ ascolta'}
 snd.addEventListener('click',async()=>{try{await SUONO.toggle()}catch(e){}sndUi();ondaUi()});
+addEventListener('castagno-suono',()=>{sndUi()});
 function ondaUi(){const c=SUONO.chapterNow();document.getElementById('onda').textContent=`In onda insieme a lunazione: ${c.key} ${c.mode}, accordo ${c.chord}.${SUONO.isOn()?'':' Tocca ♪ ascolta per sentirla.'}`}
 setInterval(()=>{if(!panel.hidden)ondaUi()},4000);
 /* on the hosted site: install on the phone, listen offline */

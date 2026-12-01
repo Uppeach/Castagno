@@ -264,19 +264,43 @@ var SUONO = (() => {
     for (let i = 0; i < n; i++) bell(t0 + i * 2.6 + (i % 2) * 0.3, base + tune[i % 4], i % 2 ? 0.55 : 0.4, 0.06);
   }
 
+  /* phones: a silent HTML audio loop puts the page in "playback" mode, so it plays with the ringer off and the screen locked
+     (the same trick as lunazione) */
+  let quiet = null;
+  function silence() {
+    const n = 8000, buf = new ArrayBuffer(44 + n), v = new DataView(buf), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
   async function start() {
     if (on) return;
-    if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); build(); }
-    if (ctx.state !== 'running') await ctx.resume();
+    /* everything that needs the tap happens first, before any heavy work */
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
+    const resumed = ctx.resume().catch(() => {});
+    try { quiet = quiet || new Audio(silence()); quiet.loop = true; quiet.setAttribute('playsinline', ''); quiet.play().catch(() => {}); } catch (e) {}
+    if ('mediaSession' in navigator) try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: 'castagno', artist: 'un lago campano, sempre in onda' });
+      navigator.mediaSession.setActionHandler('pause', () => { stop(); window.dispatchEvent(new Event('castagno-suono')); });
+      navigator.mediaSession.setActionHandler('play', () => { start(); window.dispatchEvent(new Event('castagno-suono')); });
+      navigator.mediaSession.playbackState = 'playing';
+    } catch (e) {}
+    if (!master) build();
+    await resumed;
     off = realNow() - ctx.currentTime; lastTo = realNow() + 0.5; natLast = 0; on = true;
     master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(master.gain.value, ctx.currentTime); master.gain.linearRampToValueAtTime(1, ctx.currentTime + 4);
     tick(); timer = setInterval(tick, 250);
   }
   function stop() {
     if (!on) return; on = false; clearInterval(timer);
+    try { quiet && quiet.pause(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; } catch (e) {}
     master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(master.gain.value, ctx.currentTime); master.gain.linearRampToValueAtTime(0, ctx.currentTime + 1.5);
     setTimeout(() => { if (!on) ctx.suspend(); }, 1700);
   }
+  /* back from the background, or after a phone call: wake the context again */
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && on && ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); });
   /* render a stretch offline, with a fixed scene: for tests and previews without a speaker */
   async function renderOffline(w0, secs, sc) {
     const saved = [ctx, on, off, master, musicBus, natBus, revIn, musicWet, natWet, noise, nat], sr = 44100;
